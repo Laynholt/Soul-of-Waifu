@@ -9,6 +9,8 @@ pub struct LocalGgufModelItem {
     pub size_formatted: String,
     pub quantization: String,
     pub is_loaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<crate::services::gguf_meta::GgufMetaInfo>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

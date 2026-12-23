@@ -519,6 +519,15 @@ export interface VisualModelEntry {
   path: string;
   hasModel: boolean;
 }
+export interface GgufMetaInfo {
+  architecture: string;
+  blockCount?: number | null;
+  contextLength?: number | null;
+  headCountKv?: number | null;
+  embeddingLength?: number | null;
+  expertCount?: number | null;
+  fileType?: number | null;
+}
 export interface LocalGgufModelItem {
   id: string;
   fileName: string;
@@ -527,6 +536,7 @@ export interface LocalGgufModelItem {
   sizeFormatted: string;
   quantization: string;
   isLoaded: boolean;
+  meta?: GgufMetaInfo | null;
 }
 export interface LocalServerLaunchConfig {
   modelPath: string;

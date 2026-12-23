@@ -778,6 +778,7 @@ impl LocalServerService {
             seen_ids.insert(id.clone());
             let quantization = Self::extract_quantization(&file_name);
             let is_loaded = active_norm.as_deref() == Some(full_path.as_str());
+            let meta = crate::services::gguf_meta::read_gguf_meta(&path);
             models.push(LocalGgufModelItem {
                 id,
                 file_name,
@@ -786,6 +787,7 @@ impl LocalServerService {
                 size_formatted: Self::format_size(size_bytes),
                 quantization,
                 is_loaded,
+                meta,
             });
         }
         models.sort_by(|a, b| a.file_name.cmp(&b.file_name));
