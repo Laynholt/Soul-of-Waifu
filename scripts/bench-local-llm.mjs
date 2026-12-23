@@ -142,6 +142,7 @@ async function runStreamingChat(endpoint, payload) {
   let content = '';
   let timings = null;
   let usage = null;
+  let streamError = null;
 
   const res = await fetch(`${endpoint}/v1/chat/completions`, {
     method: 'POST',
@@ -170,6 +171,12 @@ async function runStreamingChat(endpoint, payload) {
       if (!raw || raw === '[DONE]') continue;
       try {
         const chunk = JSON.parse(raw);
+        if (chunk.error) {
+          streamError =
+            typeof chunk.error === 'string'
+              ? chunk.error
+              : (chunk.error.message || JSON.stringify(chunk.error));
+        }
         if (chunk.timings) timings = chunk.timings;
         if (chunk.usage) usage = chunk.usage;
         const delta = chunk.choices?.[0]?.delta;
@@ -182,6 +189,12 @@ async function runStreamingChat(endpoint, payload) {
         // ignore partial non-JSON lines
       }
     }
+  }
+  if (streamError) {
+    throw new Error(`llama-server SSE error: ${streamError}`);
+  }
+  if (!content && !timings) {
+    throw new Error('llama-server returned an empty SSE stream with no tokens or timings');
   }
   const totalMs = performance.now() - t0;
   const cacheN = Number.isFinite(timings?.cache_n) ? timings.cache_n : 0;
