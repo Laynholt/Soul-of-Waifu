@@ -100,6 +100,7 @@ export interface PromptEngineInput {
   keepVerbatimAfterSummary?: number;
   maxOutputTokens?: number;
   timeContext?: MacroTimeContext;
+  cacheFriendlyTail?: boolean;
 }
 export interface PromptBreakdown {
   system_prompt: number; character_info: number; scenario?: number; persona: number; summary: number;
@@ -1236,6 +1237,13 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   bd.lore_dropped = Math.max(0, uniqueCandidates.length - (activated.details?.length || 0));
 
   const loreClassicBlock = activated.classic.length ? header + activated.classic.map(e => '- ' + e).join('\n') : '';
+  const classicDetails = (activated.details || []).filter((d) => d.bucket !== 'scenario');
+  const alwaysOnLoreEntries = classicDetails.filter((d) => d.triggerType === 'always_on').map((d) => d.text);
+  const dynamicLoreEntries = classicDetails.length > 0
+    ? classicDetails.filter((d) => d.triggerType !== 'always_on').map((d) => d.text)
+    : activated.classic;
+  const alwaysOnLoreBlock = alwaysOnLoreEntries.length ? header + alwaysOnLoreEntries.map(e => '- ' + e).join('\n') : '';
+  const dynamicLoreBlock = dynamicLoreEntries.length ? header + dynamicLoreEntries.map(e => '- ' + e).join('\n') : '';
   bd.lore_active = counter(loreClassicBlock);
 
 
@@ -1400,6 +1408,30 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     bd.examples = 0;
     mergedSystem = systemBlocksFinal.map(b => b.content).join('\n\n');
     systemTokens = counter(mergedSystem) + schemaTokens;
+  }
+  if (input.cacheFriendlyTail) {
+    const stableParts: string[] = [];
+    const volatileParts: string[] = [];
+    for (const block of systemBlocksFinal) {
+      if (!block.content.trim()) continue;
+      if (block.key === 'state' || block.key === 'memory') {
+        volatileParts.push(block.content);
+      } else if (block.key === 'lore') {
+        if (alwaysOnLoreBlock.trim()) stableParts.push(alwaysOnLoreBlock);
+        if (dynamicLoreBlock.trim()) volatileParts.push(dynamicLoreBlock);
+      } else {
+        stableParts.push(block.content);
+      }
+    }
+    mergedSystem = stableParts.join('\n\n');
+    const volatileTail = volatileParts.join('\n\n');
+    if (volatileTail) {
+      const volatileInjection = `[SCENE CONTEXT — CURRENT TURN]\n${volatileTail}\n[/SCENE CONTEXT]`;
+      const lastTurn = turns.at(-1);
+      if (lastTurn && lastTurn.role === 'user') {
+        lastTurn.content = mergeUserContent(volatileInjection, lastTurn.content, '');
+      }
+    }
   }
   const messages: LlmMessage[] = mergedSystem ? [{role:'system', content:mergedSystem}, ...turns] : turns;
   bd.author_note_in_history = turn.inHistory;

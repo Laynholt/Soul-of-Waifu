@@ -116,6 +116,7 @@ export interface LocalLlmSettings {
   draftMax: number;
   mmprojEnabled: boolean;
   mmprojFile: string;
+  promptCacheFriendlyOrder: boolean;
   useEndpointSamplers: boolean;
   enableAdvancedSampling: boolean;
   adaptivePEnabled: boolean;
@@ -436,6 +437,7 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   draftMax: 16,
   mmprojEnabled: false,
   mmprojFile: '',
+  promptCacheFriendlyOrder: true,
   useEndpointSamplers: false,
   enableAdvancedSampling: false,
   ...REFERENCE_ADVANCED_SAMPLING,

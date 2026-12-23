@@ -34,6 +34,7 @@ export const LLM_DISK_FIELDS: Array<[string, string, LlmDiskKind]> = [
   ['draft_max', 'draftMax', 'number'],
   ['mmproj_enabled', 'mmprojEnabled', 'boolean'],
   ['mmproj_file', 'mmprojFile', 'string'],
+  ['llm_prompt_cache_friendly_order', 'promptCacheFriendlyOrder', 'boolean'],
   ['endpoint_samplers', 'useEndpointSamplers', 'boolean'],
   ['adv_sampling', 'enableAdvancedSampling', 'boolean'],
   ['adaptive_p_enabled', 'adaptivePEnabled', 'boolean'],
