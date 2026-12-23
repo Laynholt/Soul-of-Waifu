@@ -2541,6 +2541,7 @@ class ChatStore {
       providerStyle: sendAtt?.style || providerStyleFor(activeProvider),
       loreState: JSON.parse(JSON.stringify(this.loreRuntimeState)),
       timeContext,
+      cacheFriendlyTail: activeProvider === 'Local LLM' && settingsStore.localLlm.promptCacheFriendlyOrder !== false,
     };
     const assembled = buildAssembledPrompt(input);
     input.rankedLore = assembled.activated.candidates;

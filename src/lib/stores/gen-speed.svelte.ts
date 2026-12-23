@@ -10,7 +10,15 @@ class GenSpeedStore {
   active = $state(false);
   provider = $state('');
   tps = $state(0);
-  lastLocal = $state<{ prompt: number | null; generation: number; ttft: number; tokens: number } | null>(null);
+  lastLocal = $state<{
+    prompt: number | null;
+    generation: number;
+    ttft: number;
+    tokens: number;
+    cacheN: number | null;
+    promptN: number | null;
+    promptMs: number | null;
+  } | null>(null);
   recordLocal(raw: unknown, ttft: number) {
     if (!raw || typeof raw !== 'object') return;
     const timing = raw as Record<string, number>;
@@ -20,7 +28,10 @@ class GenSpeedStore {
       prompt: Number.isFinite(timing.prompt_per_second) ? timing.prompt_per_second : null,
       generation: timing.predicted_per_second,
       tokens: timing.predicted_n,
-      ttft
+      ttft,
+      cacheN: Number.isFinite(timing.cache_n) ? timing.cache_n : null,
+      promptN: Number.isFinite(timing.prompt_n) ? timing.prompt_n : null,
+      promptMs: Number.isFinite(timing.prompt_ms) ? timing.prompt_ms : null,
     };
     this.tps = timing.predicted_per_second;
   }

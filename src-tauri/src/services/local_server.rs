@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Mutex, OnceLock, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use regex::Regex;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
@@ -61,6 +61,62 @@ fn get_server_state() -> &'static RwLock<LocalServerInternalState> {
 static GPU_INFO_CACHE: OnceLock<SystemGpuInfo> = OnceLock::new();
 static GPU_LIST_CACHE: OnceLock<Vec<SystemGpuInfo>> = OnceLock::new();
 static DEVICE_PROBE_CACHE: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+static SERVER_CAPS_CACHE: OnceLock<Mutex<HashMap<(PathBuf, Option<SystemTime>), ServerCapabilities>>> = OnceLock::new();
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerCapabilities {
+    pub kv_unified: bool,
+    pub cache_reuse: bool,
+    pub fit: bool,
+    pub no_warmup: bool,
+    pub no_mmap: bool,
+    pub sleep_idle: bool,
+    pub slot_save_path: bool,
+    pub load_mode: bool,
+    pub mlock: bool,
+    pub moe_cache: bool,
+    pub gpu_layers_draft: bool,
+    pub spec_type: bool,
+    pub draft_p_min: bool,
+}
+
+impl ServerCapabilities {
+    pub fn upstream_default() -> Self {
+        Self {
+            kv_unified: true,
+            cache_reuse: true,
+            fit: true,
+            no_warmup: true,
+            no_mmap: true,
+            sleep_idle: true,
+            slot_save_path: true,
+            load_mode: false,
+            mlock: true,
+            moe_cache: false,
+            gpu_layers_draft: true,
+            spec_type: true,
+            draft_p_min: true,
+        }
+    }
+
+    pub fn minimal_legacy() -> Self {
+        Self {
+            kv_unified: false,
+            cache_reuse: false,
+            fit: false,
+            no_warmup: false,
+            no_mmap: false,
+            sleep_idle: false,
+            slot_save_path: false,
+            load_mode: false,
+            mlock: true,
+            moe_cache: false,
+            gpu_layers_draft: false,
+            spec_type: false,
+            draft_p_min: false,
+        }
+    }
+}
 pub struct LocalServerService;
 impl LocalServerService {
     pub fn format_size(bytes: u64) -> String {
@@ -182,6 +238,14 @@ impl LocalServerService {
             "-ctk" | "--cache-type-k" => Some("ctk"),
             "-ctv" | "--cache-type-v" => Some("ctv"),
             "-lm" | "--load-mode" => Some("load-mode"),
+            "--mlock" => Some("mlock"),
+            "-kvu" | "--kv-unified" => Some("kv-unified"),
+            "--cache-reuse" => Some("cache-reuse"),
+            "--fit" => Some("fit"),
+            "--no-warmup" => Some("no-warmup"),
+            "--no-mmap" => Some("no-mmap"),
+            "--sleep-idle-seconds" => Some("sleep-idle-seconds"),
+            "--slot-save-path" => Some("slot-save-path"),
             "-b" | "--batch-size" => Some("batch"),
             "-ub" | "--ubatch-size" => Some("ubatch"),
             "--moe-cache-mib" => Some("moe-cache-mib"),
@@ -195,6 +259,7 @@ impl LocalServerService {
             "--chat-template" | "--chat-template-file" => Some("chat-template"),
             "--jinja" | "--no-jinja" => Some("jinja"),
             "--model-draft" | "-md" | "--spec-draft-model" => Some("draft"),
+            "-ngld" | "--gpu-layers-draft" | "--n-gpu-layers-draft" => Some("ngld"),
             "--draft-max" | "--spec-draft-n-max" => Some("draft-max"),
             "--draft-min" => Some("draft-min"),
             "--draft-p-min" => Some("draft-p-min"),
@@ -207,7 +272,7 @@ impl LocalServerService {
         }
     }
     fn managed_flag_takes_value(key: &str) -> bool {
-        !matches!(key, "jinja")
+        !matches!(key, "jinja" | "kv-unified" | "no-warmup" | "no-mmap" | "mlock")
     }
     fn merge_custom_args(mut args: Vec<String>, parts: &[String]) -> Vec<String> {
         let mut i = 0;
@@ -260,18 +325,164 @@ impl LocalServerService {
             arg.clone()
         }).collect()
     }
+    fn help_has_flag(help_text: &str, flag: &str) -> bool {
+        let bytes = help_text.as_bytes();
+        let flag_len = flag.len();
+        let mut search_from = 0;
+        while let Some(rel_idx) = help_text[search_from..].find(flag) {
+            let idx = search_from + rel_idx;
+            let before_ok = idx == 0 || matches!(bytes[idx - 1], b' ' | b'\t' | b'\n' | b'\r' | b',' | b'(' | b'[' | b'/');
+            let after_idx = idx + flag_len;
+            let after_ok = after_idx >= bytes.len()
+                || matches!(bytes[after_idx], b' ' | b'\t' | b'\n' | b'\r' | b',' | b'=' | b'[' | b'<' | b')' | b']');
+            if before_ok && after_ok {
+                return true;
+            }
+            search_from = idx + flag_len;
+        }
+        false
+    }
+    pub fn parse_help_capabilities(help_text: &str) -> ServerCapabilities {
+        ServerCapabilities {
+            kv_unified: Self::help_has_flag(help_text, "--kv-unified") || Self::help_has_flag(help_text, "-kvu"),
+            cache_reuse: Self::help_has_flag(help_text, "--cache-reuse"),
+            fit: Self::help_has_flag(help_text, "--fit"),
+            no_warmup: Self::help_has_flag(help_text, "--no-warmup"),
+            no_mmap: Self::help_has_flag(help_text, "--no-mmap"),
+            sleep_idle: Self::help_has_flag(help_text, "--sleep-idle-seconds"),
+            slot_save_path: Self::help_has_flag(help_text, "--slot-save-path"),
+            load_mode: Self::help_has_flag(help_text, "--load-mode"),
+            mlock: Self::help_has_flag(help_text, "--mlock"),
+            moe_cache: Self::help_has_flag(help_text, "--moe-cache-mib"),
+            gpu_layers_draft: Self::help_has_flag(help_text, "--gpu-layers-draft") || Self::help_has_flag(help_text, "-ngld"),
+            spec_type: Self::help_has_flag(help_text, "--spec-type"),
+            draft_p_min: Self::help_has_flag(help_text, "--draft-p-min"),
+        }
+    }
+    pub fn probe_server_capabilities(exe_path: &Path) -> ServerCapabilities {
+        let mtime = std::fs::metadata(exe_path).ok().and_then(|m| m.modified().ok());
+        let cache_key = (exe_path.to_path_buf(), mtime);
+        let cache = SERVER_CAPS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some(hit) = guard.get(&cache_key) {
+                return hit.clone();
+            }
+        }
+        let working_dir = exe_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+        let mut cmd = std::process::Command::new(exe_path);
+        cmd.arg("--help")
+            .current_dir(&working_dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let Ok(mut child) = cmd.spawn() else {
+            return ServerCapabilities::minimal_legacy();
+        };
+        let stdout_handle = child.stdout.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut exited = false;
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(_)) => {
+                    exited = true;
+                    break;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                Err(_) => break,
+            }
+        }
+        if !exited {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = stdout_handle { let _ = h.join(); }
+            if let Some(h) = stderr_handle { let _ = h.join(); }
+            AppLogger::warn("Local Server", "Timed out probing llama-server --help; using legacy compatibility flags");
+            return ServerCapabilities::minimal_legacy();
+        }
+        let stdout_bytes = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+        let stderr_bytes = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&stdout_bytes),
+            String::from_utf8_lossy(&stderr_bytes)
+        );
+        if combined.trim().is_empty() {
+            AppLogger::warn("Local Server", "Empty output from llama-server --help; using legacy compatibility flags without caching");
+            return ServerCapabilities::minimal_legacy();
+        }
+        let caps = Self::parse_help_capabilities(&combined);
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(cache_key, caps.clone());
+        }
+        caps
+    }
     pub fn build_llama_server_args(config: &LocalServerLaunchConfig, port: u16) -> Vec<String> {
+        Self::build_llama_server_args_with_caps(config, port, &ServerCapabilities::upstream_default())
+    }
+    pub fn build_llama_server_args_with_caps(
+        config: &LocalServerLaunchConfig,
+        port: u16,
+        caps: &ServerCapabilities,
+    ) -> Vec<String> {
         let ctx_arg = if config.context_size <= 0 { "0".to_string() } else { config.context_size.to_string() };
         let device = Self::normalize_compute_device(&config.compute_device);
         let backend = Self::normalize_gpu_backend(&config.gpu_backend);
         let is_cpu = device == "CPU";
+        let requested_slots = config.parallel_slots.clamp(1, 16);
+        let effective_slots = if requested_slots > 1 && config.kv_unified {
+            if caps.kv_unified { requested_slots } else { 1 }
+        } else {
+            requested_slots
+        };
         let mut args = vec![
             "-m".to_string(), config.model_path.clone(),
             "-c".to_string(), ctx_arg,
             "--host".to_string(), "127.0.0.1".to_string(),
             "--port".to_string(), port.to_string(),
-            "--parallel".to_string(), "1".to_string(),
+            "--parallel".to_string(), effective_slots.to_string(),
         ];
+        if effective_slots > 1 && config.kv_unified && caps.kv_unified {
+            args.push("--kv-unified".to_string());
+        }
+        if config.cache_reuse > 0 && caps.cache_reuse {
+            args.extend(["--cache-reuse".to_string(), config.cache_reuse.to_string()]);
+        }
+        if config.no_warmup && caps.no_warmup {
+            args.push("--no-warmup".to_string());
+        }
+        if config.no_mmap && caps.no_mmap {
+            args.push("--no-mmap".to_string());
+        }
+        if config.auto_fit && caps.fit {
+            args.extend(["--fit".to_string(), "on".to_string()]);
+        }
+        if config.sleep_idle_seconds > 0 && caps.sleep_idle {
+            args.extend(["--sleep-idle-seconds".to_string(), config.sleep_idle_seconds.to_string()]);
+        }
+        if config.slot_save_enabled && caps.slot_save_path {
+            let slot_dir = PathResolver::resolve_owned("app/cache/kv_slots");
+            let _ = std::fs::create_dir_all(&slot_dir);
+            args.extend(["--slot-save-path".to_string(), slot_dir.to_string_lossy().to_string()]);
+        }
         if !config.enable_reasoning_mode || config.reasoning_effort.trim().eq_ignore_ascii_case("none") {
             args.extend(["--reasoning-budget".to_string(), "0".to_string(), "--reasoning".to_string(), "off".to_string()]);
         } else {
@@ -293,12 +504,27 @@ impl LocalServerService {
         }
         if !config.draft_model.trim().is_empty() {
             let draft = config.draft_model.trim().to_string();
-            let spec = if draft.to_lowercase().contains("mtp") { "draft-mtp" } else { "draft-simple" };
+            let draft_is_mtp = draft.to_lowercase().contains("mtp")
+                || crate::services::gguf_meta::read_gguf_meta(Path::new(&draft))
+                    .map(|m| m.architecture.to_lowercase().contains("mtp"))
+                    .unwrap_or(false);
+            let spec = if draft_is_mtp { "draft-mtp" } else { "draft-simple" };
             args.extend(["--model-draft".to_string(), draft]);
-            args.extend(["--spec-type".to_string(), spec.to_string()]);
+            if caps.spec_type {
+                args.extend(["--spec-type".to_string(), spec.to_string()]);
+            }
             if config.draft_max > 0 {
                 args.extend(["--spec-draft-n-max".to_string(), config.draft_max.to_string()]);
             }
+            if !is_cpu && caps.gpu_layers_draft && config.draft_gpu_layers >= 0 {
+                args.extend(["--gpu-layers-draft".to_string(), config.draft_gpu_layers.to_string()]);
+            }
+            if caps.draft_p_min && config.draft_p_min.is_finite() && config.draft_p_min > 0.0 {
+                let p_min = config.draft_p_min.clamp(0.01, 1.0);
+                args.extend(["--draft-p-min".to_string(), format!("{:.2}", p_min)]);
+            }
+        } else if config.speculative_mode.trim().eq_ignore_ascii_case("ngram-cache") && caps.spec_type {
+            args.extend(["--spec-type".to_string(), "ngram-cache".to_string()]);
         }
         if !config.mmproj_path.trim().is_empty() {
             args.extend(["--mmproj".to_string(), config.mmproj_path.trim().to_string()]);
@@ -325,7 +551,11 @@ impl LocalServerService {
         }
         args.extend(["-fa".to_string(), if flash_attention { "on" } else { "off" }.to_string()]);
         if config.enable_mlock {
-            args.extend(["--load-mode".to_string(), "mmap+mlock".to_string()]);
+            if caps.load_mode {
+                args.extend(["--load-mode".to_string(), "mmap+mlock".to_string()]);
+            } else if caps.mlock {
+                args.push("--mlock".to_string());
+            }
         }
         args.extend(["--cache-type-k".into(), kv_type, "--cache-type-v".into(), value_type]);
         if config.prompt_batch_size > 0 {
@@ -333,8 +563,8 @@ impl LocalServerService {
             args.extend(["--batch-size".into(), config.prompt_batch_size.to_string(),
                          "--ubatch-size".into(), micro.min(config.prompt_batch_size).to_string()]);
         }
-        if !is_cpu && config.moe_cache_mib > 0 {
-            args.extend(["--moe-cache-mib".to_string(),config.moe_cache_mib.to_string(),"--moe-cache-cpu-share".to_string(),config.moe_cache_cpu_share.clamp(0.0,1.0).to_string()]);
+        if !is_cpu && config.moe_cache_mib > 0 && caps.moe_cache {
+            args.extend(["--moe-cache-mib".to_string(), config.moe_cache_mib.to_string(), "--moe-cache-cpu-share".to_string(), config.moe_cache_cpu_share.clamp(0.0, 1.0).to_string()]);
         }
         if !is_cpu && config.cpu_moe_layers > 0 {
             args.extend(["--n-cpu-moe".to_string(), config.cpu_moe_layers.to_string()]);
@@ -571,6 +801,7 @@ impl LocalServerService {
             seen_ids.insert(id.clone());
             let quantization = Self::extract_quantization(&file_name);
             let is_loaded = active_norm.as_deref() == Some(full_path.as_str());
+            let meta = crate::services::gguf_meta::read_gguf_meta(&path);
             models.push(LocalGgufModelItem {
                 id,
                 file_name,
@@ -579,6 +810,7 @@ impl LocalServerService {
                 size_formatted: Self::format_size(size_bytes),
                 quantization,
                 is_loaded,
+                meta,
             });
         }
         models.sort_by(|a, b| a.file_name.cmp(&b.file_name));
@@ -1064,7 +1296,11 @@ impl LocalServerService {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x08000000;
             if let Ok(out) = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", "Get-CimInstance Win32_VideoController | Select-Object Name, AdapterRAM | ConvertTo-Json"])
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "$reg=@{}; Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | ForEach-Object { $v=$_.'HardwareInformation.qwMemorySize'; if ($_.DriverDesc -and $v) { if ($v -is [byte[]] -and $v.Length -ge 8) { $reg[$_.DriverDesc]=[BitConverter]::ToUInt64($v,0) } else { $reg[$_.DriverDesc]=[uint64]$v } } }; Get-CimInstance Win32_VideoController | ForEach-Object { $ram=[uint64]$_.AdapterRAM; if ($ram -ge 4293918720 -and $reg.ContainsKey($_.Name)) { $ram=$reg[$_.Name] }; [PSCustomObject]@{ Name=$_.Name; AdapterRAM=$ram } } | ConvertTo-Json",
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
             {
@@ -1361,7 +1597,12 @@ impl LocalServerService {
         if !config.enable_flash_attention && config.value_cache_type.starts_with('q') {
             return Err("Quantized V cache requires Flash Attention. Select Auto or F16.".into());
         }
-        let args = Self::build_llama_server_args(config, port);
+        let caps = if exe_path.is_file() {
+            Self::probe_server_capabilities(&exe_path)
+        } else {
+            ServerCapabilities::upstream_default()
+        };
+        let args = Self::build_llama_server_args_with_caps(config, port, &caps);
         let display_args = Self::display_args(&args);
         if !harness && device == "GPU" {
             let devices = Self::probe_backend_devices(engine_key);
@@ -1616,5 +1857,163 @@ impl LocalServerService {
             return Ok(out);
         }
         Ok(snapshot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn has_flag_pair(args: &[String], flag: &str, value: &str) -> bool {
+        args.windows(2).any(|w| w[0] == flag && w[1] == value)
+    }
+
+    #[test]
+    fn test_parse_help_capabilities_upstream_flags() {
+        let sample = "\
+usage: llama-server [options]
+  -kvu, --kv-unified                 use single unified KV buffer
+  --cache-reuse N                    min chunk size to attempt reusing from the cache
+  --fit [on|off]                     whether to adjust unset arguments to fit in device memory
+  --no-warmup                        skip warming up the model with an empty run
+  --no-mmap                          do not memory-map model
+  --sleep-idle-seconds N             number of seconds of idleness after which server sleeps
+  --slot-save-path PATH              path to save slot kv cache
+  --mlock                            force system to keep model in RAM
+  -ngld, --gpu-layers-draft N        number of layers to store in VRAM for the draft model
+  --spec-type TYPE                   speculative decoding type
+  --draft-p-min P                    minimum token probability for draft acceptance
+";
+        let caps = LocalServerService::parse_help_capabilities(sample);
+        assert!(caps.kv_unified);
+        assert!(caps.cache_reuse);
+        assert!(caps.fit);
+        assert!(caps.no_warmup);
+        assert!(caps.no_mmap);
+        assert!(caps.sleep_idle);
+        assert!(caps.slot_save_path);
+        assert!(caps.mlock);
+        assert!(caps.gpu_layers_draft);
+        assert!(caps.spec_type);
+        assert!(caps.draft_p_min);
+        assert!(!caps.load_mode);
+        assert!(!caps.moe_cache);
+    }
+
+    #[test]
+    fn test_mlock_falls_back_to_standard_flag() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.enable_mlock = true;
+        let mut caps = ServerCapabilities::upstream_default();
+        caps.load_mode = false;
+        caps.mlock = true;
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(args.iter().any(|a| a == "--mlock"));
+        assert!(!args.iter().any(|a| a == "--load-mode"));
+    }
+
+    #[test]
+    fn test_dual_slot_kv_unified_and_cache_reuse() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.parallel_slots = 2;
+        cfg.kv_unified = true;
+        cfg.cache_reuse = 256;
+        cfg.no_warmup = true;
+        cfg.auto_fit = true;
+        let caps = ServerCapabilities::upstream_default();
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--parallel", "2"));
+        assert!(args.iter().any(|a| a == "--kv-unified"));
+        assert!(has_flag_pair(&args, "--cache-reuse", "256"));
+        assert!(args.iter().any(|a| a == "--no-warmup"));
+        assert!(has_flag_pair(&args, "--fit", "on"));
+    }
+
+    #[test]
+    fn test_old_binary_omits_unsupported_flags() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.parallel_slots = 2;
+        cfg.kv_unified = true;
+        cfg.cache_reuse = 256;
+        cfg.no_warmup = true;
+        cfg.no_mmap = true;
+        cfg.auto_fit = true;
+        cfg.sleep_idle_seconds = 300;
+        cfg.moe_cache_mib = 1024;
+        let caps = ServerCapabilities::minimal_legacy();
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--parallel", "1"));
+        assert!(!args.iter().any(|a| a == "--kv-unified"));
+        assert!(!args.iter().any(|a| a == "--cache-reuse"));
+        assert!(!args.iter().any(|a| a == "--fit"));
+        assert!(!args.iter().any(|a| a == "--no-warmup"));
+        assert!(!args.iter().any(|a| a == "--no-mmap"));
+        assert!(!args.iter().any(|a| a == "--sleep-idle-seconds"));
+        assert!(!args.iter().any(|a| a == "--moe-cache-mib"));
+    }
+
+    #[test]
+    fn test_custom_args_override_new_managed_flags() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.parallel_slots = 2;
+        cfg.kv_unified = true;
+        cfg.cache_reuse = 256;
+        cfg.custom_args = "--parallel 1 --cache-reuse 0".to_string();
+        let caps = ServerCapabilities::upstream_default();
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert_eq!(args.iter().filter(|a| a.as_str() == "--parallel").count(), 1);
+        assert_eq!(args.iter().filter(|a| a.as_str() == "--cache-reuse").count(), 1);
+        assert!(has_flag_pair(&args, "--parallel", "1"));
+        assert!(has_flag_pair(&args, "--cache-reuse", "0"));
+    }
+
+    #[test]
+    fn test_mtp_draft_emits_ngld_and_p_min() {
+        let mut cfg = LocalServerLaunchConfig::test_config("qwen3.gguf", 99, 8192);
+        cfg.compute_device = "GPU".to_string();
+        cfg.draft_model = "qwen3-mtp.gguf".to_string();
+        cfg.draft_gpu_layers = 99;
+        cfg.draft_p_min = 0.75;
+        let caps = ServerCapabilities::upstream_default();
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--model-draft", "qwen3-mtp.gguf"));
+        assert!(has_flag_pair(&args, "--spec-type", "draft-mtp"));
+        assert!(has_flag_pair(&args, "--gpu-layers-draft", "99"));
+        assert!(has_flag_pair(&args, "--draft-p-min", "0.75"));
+    }
+
+    #[test]
+    fn test_ngram_cache_without_draft_file() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.draft_model = "".to_string();
+        cfg.speculative_mode = "ngram-cache".to_string();
+        let caps = ServerCapabilities::upstream_default();
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--spec-type", "ngram-cache"));
+        assert!(!args.iter().any(|a| a == "--model-draft"));
+    }
+
+    #[test]
+    fn test_ngram_cache_omitted_when_unsupported() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.draft_model = "".to_string();
+        cfg.speculative_mode = "ngram-cache".to_string();
+        let mut caps = ServerCapabilities::upstream_default();
+        caps.spec_type = false;
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(!args.iter().any(|a| a == "--spec-type"));
+        assert!(!args.iter().any(|a| a == "ngram-cache"));
+    }
+
+    #[test]
+    fn test_draft_p_min_omitted_when_unsupported() {
+        let mut cfg = LocalServerLaunchConfig::test_config("qwen3.gguf", 99, 8192);
+        cfg.draft_model = "qwen3-mtp.gguf".to_string();
+        cfg.draft_p_min = 0.75;
+        let mut caps = ServerCapabilities::minimal_legacy();
+        caps.draft_p_min = false;
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--model-draft", "qwen3-mtp.gguf"));
+        assert!(!args.iter().any(|a| a == "--draft-p-min"));
     }
 }

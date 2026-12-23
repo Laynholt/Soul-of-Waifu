@@ -17,11 +17,66 @@ import { i18n } from '../i18n/translations.svelte';
 import { DEFAULT_LLM_SETTINGS, settingsStore } from './settings.svelte';
 import { appLogger } from '../utils/logger';
 import { sow_toast } from './toast.svelte';
+import { resetLocalPropsCache } from '../api/chat-client';
+import { setLocalTokenizerEndpoint, setLocalTokenizerProviderGuard } from '../utils/tokens';
 const MODELS_DIR_KEY = 'sow_models_dir';
 const SELECTED_MODEL_KEY = 'sow_selected_model_id';
 const FAVORITES_KEY = 'sow_hf_favorites_v1';
 export const DEFAULT_MODELS_DIR = 'assets/local_llm';
 const DEFAULT_ENDPOINT_PORT = 48596;
+
+export function archBaseFamily(arch: string | undefined | null): string {
+  const norm = (arch || '').trim().toLowerCase();
+  if (!norm) return '';
+  return norm.replace(/(?:[-_]?(?:moe|mtp|next|vl|coder|instruct|draft))+$/i, '');
+}
+
+export function isDraftArchCompatible(mainArch?: string | null, draftArch?: string | null): boolean {
+  const a = archBaseFamily(mainArch);
+  const b = archBaseFamily(draftArch);
+  if (!a || !b) return true;
+  return a === b;
+}
+
+export function selectAutoDraft(
+  models: Array<{ fileName: string; fullPath: string; meta?: { architecture?: string | null } | null }>,
+  mainPath: string,
+  draftByModel?: Record<string, string>,
+): string {
+  if (!models.length || !mainPath) return '';
+  const fileNameKey = mainPath.split(/[/\\]/).pop() || '';
+  if (draftByModel && typeof draftByModel === 'object') {
+    const hasExact = Object.prototype.hasOwnProperty.call(draftByModel, mainPath);
+    const hasName = fileNameKey && Object.prototype.hasOwnProperty.call(draftByModel, fileNameKey);
+    if (hasExact || hasName) {
+      const bound = (hasExact ? draftByModel[mainPath] : draftByModel[fileNameKey]) || '';
+      if (!bound.trim()) return '';
+      const hit = models.find(
+        (m) => m.fullPath !== mainPath && (m.fullPath === bound || m.fileName.toLowerCase() === bound.toLowerCase()),
+      );
+      return hit ? hit.fullPath : '';
+    }
+  }
+  const mainArch = models.find((m) => m.fullPath === mainPath)?.meta?.architecture;
+  const cands = models.filter(
+    (m) =>
+      m.fullPath !== mainPath &&
+      /(?:^|[-_.])mtp(?:[-_.]|$)/i.test(m.fileName) &&
+      isDraftArchCompatible(mainArch, m.meta?.architecture),
+  );
+  if (!cands.length) return '';
+  const directory = (file: string) => file.replace(/[^/\\]+$/, '');
+  const local = cands.filter((m) => directory(m.fullPath) === directory(mainPath));
+  const base = fileNameKey.replace(/\.gguf$/i, '').toLowerCase();
+  const family = base.replace(/(?:[-_.]i1)?[-_.](?:i?q\d[\w-]*|bf16|f16|f32)$/i, '');
+  const candidates = local.length ? local : cands;
+  const exact = candidates.filter((m) => family && m.fileName.toLowerCase().includes(family));
+  if (exact.length === 1) return exact[0].fullPath;
+  const prefix = base.split(/[-_]/)[0];
+  const matches = candidates.filter((m) => prefix && m.fileName.toLowerCase().includes(prefix));
+  if (matches.length === 1) return matches[0].fullPath;
+  return local.length === 1 ? local[0].fullPath : '';
+}
 export function resolvePortFromEndpoint(endpoint: string | undefined): number {
   try {
     const parsed = new URL(endpoint || '');
@@ -290,6 +345,15 @@ class ModelsStore {
     await this.refreshModels();
     await this.refreshStatus();
   }
+  private syncLocalTokenizer() {
+    const st = this.serverStatus;
+    if (st?.status === 'running') {
+      const endpoint = settingsStore.localLlm.serverEndpoint || `http://127.0.0.1:${st.port || DEFAULT_ENDPOINT_PORT}`;
+      setLocalTokenizerEndpoint(endpoint, st.activeModelPath || null);
+    } else if (st?.status === 'stopped' || st?.status === 'error') {
+      setLocalTokenizerEndpoint(null, null);
+    }
+  }
   async refreshStatus() {
     try {
       const status = await getLocalServerStatus();
@@ -302,6 +366,7 @@ class ModelsStore {
           this.lastWarning = null;
         }
         this.serverStatus = status;
+        this.syncLocalTokenizer();
       }
     } catch (err) {
       console.warn('[ModelsStore] Failed to get server status:', err);
@@ -329,6 +394,14 @@ class ModelsStore {
     if (sameFamily.length > 1 || matches.length !== 1) return '';
     return matches[0].fullPath;
   }
+  resolveDraftAutoFile(modelPath?: string): string {
+    if (!this.models.length) return '';
+    const path = modelPath ??
+      this.models.find((m) => m.id === this.selectedModelId)?.fullPath ??
+      this.models.find((m) => m.isLoaded)?.fullPath;
+    if (!path) return '';
+    return selectAutoDraft(this.models, path, settingsStore.localLlm.draftByModel);
+  }
   private resolveExtraFile(fileName: string | undefined, kind: 'draft' | 'mmproj'): string {
     const name = (fileName || '').trim();
     if (!name) return '';
@@ -349,11 +422,40 @@ class ModelsStore {
     const llm = settingsStore.localLlm;
     const ctx = llm.contextSize ?? 8192;
     const promptBatchSize = llm.promptBatchSize ?? DEFAULT_LLM_SETTINGS.promptBatchSize;
+    const speculativeMode = llm.speculativeMode || (llm.draftEnabled ? 'draft' : 'off');
     let draftModel = '';
-    if ((llm as { draftEnabled?: boolean }).draftEnabled) {
-      const file = (llm as { draftFile?: string }).draftFile;
-      if (file?.trim()) {
-        draftModel = this.resolveExtraFile(file, 'draft');
+    if (speculativeMode === 'draft') {
+      const modelFileName = modelPath.split(/[/\\]/).pop() || '';
+      const byModel = llm.draftByModel || {};
+      const hasBound =
+        Object.prototype.hasOwnProperty.call(byModel, modelPath) ||
+        (modelFileName && Object.prototype.hasOwnProperty.call(byModel, modelFileName));
+      const boundVal = Object.prototype.hasOwnProperty.call(byModel, modelPath)
+        ? byModel[modelPath]
+        : modelFileName
+          ? byModel[modelFileName]
+          : undefined;
+      const rawDraft = hasBound
+        ? (boundVal || '').trim()
+        : llm.draftFile?.trim() || this.resolveDraftAutoFile(modelPath);
+      if (rawDraft) {
+        const resolvedDraft = this.resolveExtraFile(rawDraft, 'draft');
+        if (resolvedDraft && resolvedDraft !== modelPath) {
+          const mainItem = this.models.find((m) => m.fullPath === modelPath);
+          const draftItem = this.models.find((m) => m.fullPath === resolvedDraft);
+          if (!isDraftArchCompatible(mainItem?.meta?.architecture, draftItem?.meta?.architecture)) {
+            sow_toast(
+              i18n.t.settings.llm.draftVision.mtpArchMismatch
+                .replace('{main}', mainItem?.meta?.architecture || '?')
+                .replace('{draft}', draftItem?.meta?.architecture || '?'),
+              'Local LLM',
+              'warning',
+              6000,
+            );
+          } else {
+            draftModel = resolvedDraft;
+          }
+        }
       }
     }
     let mmprojPath = '';
@@ -392,6 +494,16 @@ class ModelsStore {
       mainGpu: llm.mainGpu ?? -1,
       tensorSplit: llm.tensorSplit || '',
       port: resolvePortFromEndpoint(llm.serverEndpoint),
+      parallelSlots: llm.parallelSlots ?? DEFAULT_LLM_SETTINGS.parallelSlots,
+      kvUnified: llm.kvUnified ?? DEFAULT_LLM_SETTINGS.kvUnified,
+      cacheReuse: llm.cacheReuse ?? DEFAULT_LLM_SETTINGS.cacheReuse,
+      noWarmup: llm.noWarmup ?? DEFAULT_LLM_SETTINGS.noWarmup,
+      noMmap: llm.noMmap ?? DEFAULT_LLM_SETTINGS.noMmap,
+      autoFit: llm.autoFit ?? DEFAULT_LLM_SETTINGS.autoFit,
+      sleepIdleSeconds: llm.sleepIdleSeconds ?? DEFAULT_LLM_SETTINGS.sleepIdleSeconds,
+      speculativeMode,
+      draftGpuLayers: llm.draftGpuLayers ?? DEFAULT_LLM_SETTINGS.draftGpuLayers,
+      draftPMin: llm.draftPMin ?? DEFAULT_LLM_SETTINGS.draftPMin,
     };
   }
 
@@ -402,7 +514,9 @@ class ModelsStore {
       s.enableMlock, s.kvCacheType, s.valueCacheType, s.promptBatchSize, s.microBatchSize, s.cpuThreads,
       s.cpuMoeLayers, s.moeCacheMib, s.moeCacheCpuShare, s.chatTemplate, s.enableReasoningMode,
       s.reasoningEffort, s.draftEnabled, s.draftFile, s.draftMax, s.mmprojEnabled, s.mmprojFile,
-      s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint)]);
+      s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint),
+      s.parallelSlots, s.kvUnified, s.cacheReuse, s.noWarmup, s.noMmap, s.autoFit, s.sleepIdleSeconds,
+      s.speculativeMode, s.draftByModel, s.draftGpuLayers, s.draftPMin]);
   }
   get restartRequired() {
     return this.serverStatus.status === 'running' && !!this.startedSettings && this.startedSettings !== this.launchSignature();
@@ -431,11 +545,13 @@ class ModelsStore {
       const config = this.buildLaunchConfig(targetModel);
       appLogger.info('local-llm', `start requested: model="${targetModel}" ctx=${config.contextSize} layers=${config.gpuLayers}`);
       const signature = this.launchSignature();
+      resetLocalPropsCache();
       const res = await startLocalServer(config);
       this.startedSettings = signature;
       genSpeedStore.lastLocal = null;
       if (res) {
         this.serverStatus = res;
+        this.syncLocalTokenizer();
       }
       this.startStatusPolling();
       await this.refreshModels();
@@ -451,6 +567,8 @@ class ModelsStore {
     this.isLoading = true;
     try {
       await stopLocalServer();
+      resetLocalPropsCache();
+      setLocalTokenizerEndpoint(null, null);
       this.stopStatusPolling();
       await this.refreshStatus();
       await this.refreshModels();
@@ -546,6 +664,7 @@ class ModelsStore {
           status: st.status === 'starting' ? 'running' : st.status,
           loadingStage: st.status === 'starting' ? 'ONLINE' : st.loadingStage,
         };
+        this.syncLocalTokenizer();
         return true;
       }
     } catch {}
@@ -554,3 +673,4 @@ class ModelsStore {
 }
 
 export const modelsStore = new ModelsStore();
+setLocalTokenizerProviderGuard(() => settingsStore.apiProviders.activeProvider === 'Local LLM');

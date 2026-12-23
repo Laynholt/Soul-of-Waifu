@@ -237,6 +237,7 @@ export function buildLocalExtraBody(
 ): { extra: Record<string, unknown>; maxTokens: number } {
   const extra: Record<string, unknown> = {
     sse_ping_interval: 10,
+    cache_prompt: true,
   };
   if (s.enableAdvancedSampling) {
     const windowSize = resolveDryPenaltyLastN(s.contextSize);
@@ -738,23 +739,82 @@ function parseOneShotChatCompletion(raw: unknown): {
   return { text: text.trim(), thought: thought.trim(), toolCalls };
 }
 
-async function verifyLocalVision(endpoint: string, signal?: AbortSignal) {
+export interface LocalServerProps {
+  vision: boolean | null;
+  totalSlots: number;
+  nCtx: number | null;
+  fetchedAt: number;
+}
+const LOCAL_PROPS_TTL_MS = 30_000;
+const localPropsCache = new Map<string, LocalServerProps>();
+
+export function resetLocalPropsCache(): void {
+  localPropsCache.clear();
+}
+
+function propsUrlFromEndpoint(endpoint: string): string {
+  return endpoint.replace(/\/v1\/chat\/completions\/?$/, '').replace(/\/+$/, '') + '/props';
+}
+
+export async function fetchLocalProps(
+  endpoint: string,
+  signal?: AbortSignal,
+): Promise<LocalServerProps | null> {
+  const url = propsUrlFromEndpoint(endpoint);
+  const cached = localPropsCache.get(url);
+  if (cached && Date.now() - cached.fetchedAt < LOCAL_PROPS_TTL_MS) {
+    return cached;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2000);
-  let vision: unknown;
   try {
-    const response = await providerFetch(endpoint.replace(/\/v1\/chat\/completions$/, '/props'), {
+    const response = await providerFetch(url, {
       method: 'GET',
       signal: signal ? combineFetchSignals(signal, controller.signal) : controller.signal,
     });
-    if (response.ok) vision = (await response.json())?.modalities?.vision;
+    if (!response.ok) return null;
+    const data = await response.json();
+    const vision = typeof data?.modalities?.vision === 'boolean' ? data.modalities.vision : null;
+    const rawSlots = Number(data?.total_slots);
+    const totalSlots = Number.isFinite(rawSlots) && rawSlots >= 1 ? Math.floor(rawSlots) : 1;
+    const rawCtx = Number(data?.default_generation_settings?.n_ctx);
+    const nCtx = Number.isFinite(rawCtx) && rawCtx > 0 ? Math.floor(rawCtx) : null;
+    const props: LocalServerProps = { vision, totalSlots, nCtx, fetchedAt: Date.now() };
+    localPropsCache.set(url, props);
+    return props;
   } catch {
     if (signal?.aborted) throw new Error('ABORTED');
+    return null;
   } finally {
     clearTimeout(timer);
   }
-  if (signal?.aborted) throw new Error('ABORTED');
-  if (vision === false) throw new Error('VISION_UNAVAILABLE');
+}
+
+export function applyLocalSlotAndCache(
+  payload: Record<string, unknown>,
+  provider: string | undefined,
+  props: LocalServerProps | null,
+  role: 'interactive' | 'background',
+  explicitSlotId?: number,
+): Record<string, unknown> {
+  if (provider !== 'Local LLM') return payload;
+  const out = { ...payload };
+  const totalSlots = props?.totalSlots ?? 1;
+  if (role === 'interactive') {
+    if (out.cache_prompt === undefined) out.cache_prompt = true;
+    if (out.id_slot === undefined && totalSlots >= 2) {
+      out.id_slot = 0;
+    }
+  } else {
+    out.cache_prompt = false;
+    const desired = explicitSlotId !== undefined ? explicitSlotId : 1;
+    if (totalSlots >= 2 && desired >= 0 && desired < totalSlots) {
+      out.id_slot = desired;
+    } else {
+      delete out.id_slot;
+    }
+  }
+  return out;
 }
 
 function requestSampling(payload: Record<string, unknown>, provider: string, useEndpoint?: boolean) {
@@ -771,8 +831,15 @@ export async function fetchOpenAiSse(
   cb: StreamCallbacks,
   timeouts?: { ttfbMs?: number; idleMs?: number; method?: string },
 ): Promise<{ text: string; thought: string; toolCalls?: CollectedToolCall[] }> {
-  if (timeouts?.method === 'Local LLM' && Array.isArray(payload.messages) && payload.messages.some(hasImagePart)) {
-    await verifyLocalVision(endpoint, cb.signal);
+  let effectivePayload = payload;
+  if (timeouts?.method === 'Local LLM') {
+    const needsVisionCheck = Array.isArray(payload.messages) && payload.messages.some(hasImagePart);
+    const localProps = await fetchLocalProps(endpoint, cb.signal);
+    if (cb.signal?.aborted) throw new Error('ABORTED');
+    if (needsVisionCheck && localProps?.vision === false) {
+      throw new Error('VISION_UNAVAILABLE');
+    }
+    effectivePayload = applyLocalSlotAndCache(payload, 'Local LLM', localProps, 'interactive');
   }
   const dflt = sseTimeoutsFor(typeof timeouts?.method === 'string' ? timeouts.method : '');
   const ttfbMs = timeouts?.ttfbMs ?? dflt.ttfbMs;
@@ -820,11 +887,11 @@ export async function fetchOpenAiSse(
     for (let attempt = 1; ; attempt++) {
       lastNetErr = null;
       try {
-        cb.onRequest?.(inspectRequest(payload));
+        cb.onRequest?.(inspectRequest(effectivePayload));
         response = await providerFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...headers },
-          body: JSON.stringify(includeUsage ? { ...payload, stream_options: { include_usage: true } } : payload),
+          body: JSON.stringify(includeUsage ? { ...effectivePayload, stream_options: { include_usage: true } } : effectivePayload),
           signal: cb.signal ? combineFetchSignals(cb.signal, ctrl.signal) : ctrl.signal,
         });
       } catch (err) {
@@ -1059,7 +1126,7 @@ export function visionPolicy(method: string | undefined | null, model: string | 
 const visionRejected = new Map<string, number>();
 
 const visionKey = (method: string | undefined, model: string | undefined): string =>
-  `${(method || '').toLowerCase()} ${(model || '').toLowerCase()}`;
+  `${(method || '').toLowerCase()}\0${(model || '').toLowerCase()}`;
 
 
 export function isVisionRejected(method: string | undefined, model: string | undefined): boolean {
@@ -1518,6 +1585,7 @@ export interface SummaryCallOpts {
   jsonSchema?: { name: string; schema: Record<string, unknown> };
 
   jsonObject?: boolean;
+  slotId?: number;
 }
 
 export type SummaryFailureReason = 'empty' | 'http' | 'network' | 'length' | 'context';
@@ -1666,6 +1734,11 @@ export async function sendSummaryDetailed(
       if (presencePenalty === undefined) (payload as any).presence_penalty = 0.3;
       (payload as any).chat_template_kwargs = { enable_thinking: false };
       (payload as any).n_predict = maxTokens;
+      const localProps = await fetchLocalProps(resolved.endpoint, signal).catch(() => null);
+      Object.assign(
+        payload,
+        applyLocalSlotAndCache(payload, 'Local LLM', localProps, 'background', opts?.slotId),
+      );
     }
 
 

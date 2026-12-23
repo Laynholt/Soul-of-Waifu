@@ -519,6 +519,15 @@ export interface VisualModelEntry {
   path: string;
   hasModel: boolean;
 }
+export interface GgufMetaInfo {
+  architecture: string;
+  blockCount?: number | null;
+  contextLength?: number | null;
+  headCountKv?: number | null;
+  embeddingLength?: number | null;
+  expertCount?: number | null;
+  fileType?: number | null;
+}
 export interface LocalGgufModelItem {
   id: string;
   fileName: string;
@@ -527,6 +536,7 @@ export interface LocalGgufModelItem {
   sizeFormatted: string;
   quantization: string;
   isLoaded: boolean;
+  meta?: GgufMetaInfo | null;
 }
 export interface LocalServerLaunchConfig {
   modelPath: string;
@@ -552,6 +562,17 @@ export interface LocalServerLaunchConfig {
   port?: number;
   mainGpu?: number;
   tensorSplit?: string;
+  parallelSlots?: number;
+  kvUnified?: boolean;
+  cacheReuse?: number;
+  noWarmup?: boolean;
+  noMmap?: boolean;
+  autoFit?: boolean;
+  sleepIdleSeconds?: number;
+  slotSaveEnabled?: boolean;
+  speculativeMode?: string;
+  draftGpuLayers?: number;
+  draftPMin?: number;
 }
 export interface LocalServerStatus {
   launchArgs?: string[];

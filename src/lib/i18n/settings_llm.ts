@@ -142,6 +142,19 @@ export interface SettingsLlmTranslations {
     customPlaceholder: string;
     customPreviewLabel: string;
     customNoArgs: string;
+    promptCacheLabel: string;
+    promptCacheTooltip: string;
+    autoFitLabel: string;
+    autoFitTooltip: string;
+    noMmapLabel: string;
+    noMmapTooltip: string;
+    sleepIdleLabel: string;
+    sleepIdleTooltip: string;
+    sleepPresetOff: string;
+    sleepPreset5m: string;
+    sleepPreset15m: string;
+    cacheReuseLabel: string;
+    cacheReuseTooltip: string;
   };
   draftVision: {
     cardTitle: string;
@@ -156,6 +169,16 @@ export interface SettingsLlmTranslations {
     mtpNoFileHint: string;
     mtpMaxLabel: string;
     mtpMaxTip: string;
+    specModeLabel: string;
+    specModeTip: string;
+    specModeOff: string;
+    specModeDraft: string;
+    specModeNgram: string;
+    specNgramHint: string;
+    mtpGpuLayersLabel: string;
+    mtpGpuLayersTip: string;
+    mtpAutoBadge: string;
+    mtpArchMismatch: string;
     mmprojSection: string;
     mmprojEnable: string;
     mmprojEnableTip: string;
@@ -380,7 +403,20 @@ export const ruSettingsLlm: SettingsLlmTranslations = {
     customTooltip: 'Дополнительные флаги командной строки для запуска встроенного сервера llama-server (например, --temp 0.8).',
     customPlaceholder: 'Введите дополнительные флаги командной строки (через пробел или с новой строки)...',
     customPreviewLabel: 'Распознанные аргументы',
-    customNoArgs: 'Нет дополнительных аргументов'
+    customNoArgs: 'Нет дополнительных аргументов',
+    promptCacheLabel: 'Оптимизация KV-кэша промпта',
+    promptCacheTooltip: 'Переносит изменяемые блоки (состояние, память, ключевой лор) в хвост промпта и включает единый KV-буфер на 2 слота (--parallel 2 --kv-unified), чтобы фоновые агенты не сбрасывали кэш чата.',
+    autoFitLabel: 'Авто-подгонка VRAM (--fit)',
+    autoFitTooltip: 'Позволяет llama-server автоматически подбирать слои и контекст под свободную видеопамять без OOM-вылетов.',
+    noMmapLabel: 'Отключить mmap (--no-mmap)',
+    noMmapTooltip: 'Загружает веса напрямую в память без memory-mapping. Может ускорить загрузку на части конфигураций Windows/SSD, но увеличивает расход RAM.',
+    sleepIdleLabel: 'Сон при простое (сек)',
+    sleepIdleTooltip: '0 = выключено. Через указанное число секунд простоя llama-server выгрузит веса из VRAM и мгновенно подгрузит их при новом сообщении (--sleep-idle-seconds).',
+    sleepPresetOff: 'Выкл',
+    sleepPreset5m: '5 мин',
+    sleepPreset15m: '15 мин',
+    cacheReuseLabel: 'Порог переиспользования KV (--cache-reuse)',
+    cacheReuseTooltip: 'Минимальный размер совпадающего фрагмента в токенах для частичного переиспользования KV-кэша (0 = выкл, по умолчанию 256).',
   },
   draftVision: {
     cardTitle: 'MTP-ускорение и Vision (mmproj)',
@@ -395,6 +431,16 @@ export const ruSettingsLlm: SettingsLlmTranslations = {
     mtpNoFileHint: 'Выберите draft-файл, иначе флаг не будет передан.',
     mtpMaxLabel: 'Draft-max',
     mtpMaxTip: 'Сколько черновых токенов предсказывать за шаг (--spec-draft-n-max). Больше — быстрее, но промахи дороже. По умолчанию 16.',
+    specModeLabel: 'Режим спекулятивного декодирования',
+    specModeTip: 'Выберите способ ускорения генерации: выкл, отдельная MTP/draft-модель или универсальный N-gram кэш без доп. файла и VRAM.',
+    specModeOff: 'Выключено',
+    specModeDraft: 'MTP / Draft-модель',
+    specModeNgram: 'Универсальный N-gram кэш (без draft-файла)',
+    specNgramHint: 'Использует --spec-type ngram-cache: не требует отдельного GGUF и дополнительной VRAM. Ускоряет повторяющиеся формулировки и диалоги.',
+    mtpGpuLayersLabel: 'Слои GPU для draft (-ngld)',
+    mtpGpuLayersTip: 'Сколько слоёв черновой модели выгрузить на GPU (--gpu-layers-draft). 99 = все слои.',
+    mtpAutoBadge: 'авто',
+    mtpArchMismatch: 'Draft-модель пропущена: архитектура «{draft}» несовместима с основной моделью «{main}».',
     mmprojSection: 'VISION-ПРОЕКТОР (MMPROJ)',
     mmprojEnable: 'Включить mmproj',
     mmprojEnableTip: 'Запускать сервер с --mmproj: проектор для понимания изображений мультимодальными моделями. После изменения перезапустите модель.',
@@ -619,7 +665,20 @@ export const enSettingsLlm: SettingsLlmTranslations = {
     customTooltip: 'Additional command line arguments passed to the embedded llama-server process.',
     customPlaceholder: 'Enter additional command-line flags (separated by spaces or newlines)...',
     customPreviewLabel: 'Parsed Arguments',
-    customNoArgs: 'No custom arguments'
+    customNoArgs: 'No custom arguments',
+    promptCacheLabel: 'Prompt KV-cache optimization',
+    promptCacheTooltip: 'Moves per-turn volatile blocks (state, memory, keyword lore) to the prompt tail and enables dual-slot unified KV cache (--parallel 2 --kv-unified) so background agents do not evict chat cache.',
+    autoFitLabel: 'Auto-fit VRAM (--fit)',
+    autoFitTooltip: 'Lets llama-server automatically adjust offloaded layers and context to fit available VRAM without OOM crashes.',
+    noMmapLabel: 'Disable mmap (--no-mmap)',
+    noMmapTooltip: 'Loads model weights directly instead of memory-mapping. Can speed up cold loads on some Windows/SSD setups at the cost of higher RAM usage.',
+    sleepIdleLabel: 'Idle sleep timeout (sec)',
+    sleepIdleTooltip: '0 = disabled. After this many idle seconds, llama-server releases VRAM and reloads automatically on the next message (--sleep-idle-seconds).',
+    sleepPresetOff: 'Off',
+    sleepPreset5m: '5m',
+    sleepPreset15m: '15m',
+    cacheReuseLabel: 'KV cache reuse chunk (--cache-reuse)',
+    cacheReuseTooltip: 'Minimum matching token chunk size for partial KV-cache reuse (0 = disabled, default 256).',
   },
   draftVision: {
     cardTitle: 'MTP Draft & Vision (mmproj)',
@@ -634,6 +693,16 @@ export const enSettingsLlm: SettingsLlmTranslations = {
     mtpNoFileHint: 'Select a draft file, otherwise the flag will not be passed.',
     mtpMaxLabel: 'Draft max',
     mtpMaxTip: 'How many draft tokens to predict per step (--spec-draft-n-max). Higher is faster but misses cost more. Default 16.',
+    specModeLabel: 'Speculative decoding mode',
+    specModeTip: 'Choose generation speedup mode: Off, dedicated MTP/draft model, or universal N-gram cache requiring zero extra VRAM and no draft file.',
+    specModeOff: 'Off',
+    specModeDraft: 'MTP / Draft model',
+    specModeNgram: 'Universal N-gram cache (no draft file)',
+    specNgramHint: 'Uses --spec-type ngram-cache: requires no draft GGUF and zero extra VRAM. Speeds up recurring phrases and dialogue patterns.',
+    mtpGpuLayersLabel: 'Draft GPU layers (-ngld)',
+    mtpGpuLayersTip: 'Number of draft model layers to offload to GPU (--gpu-layers-draft). 99 = all layers.',
+    mtpAutoBadge: 'auto',
+    mtpArchMismatch: 'Skipped draft model: architecture "{draft}" is incompatible with main model "{main}".',
     mmprojSection: 'VISION PROJECTOR (MMPROJ)',
     mmprojEnable: 'Enable mmproj',
     mmprojEnableTip: 'Launch the server with --mmproj: projector for image understanding by multimodal models. Restart the model after making changes.',

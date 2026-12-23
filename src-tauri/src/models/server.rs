@@ -9,6 +9,8 @@ pub struct LocalGgufModelItem {
     pub size_formatted: String,
     pub quantization: String,
     pub is_loaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<crate::services::gguf_meta::GgufMetaInfo>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +93,28 @@ pub struct LocalServerLaunchConfig {
     pub main_gpu: i32,
     #[serde(default)]
     pub tensor_split: String,
+    #[serde(default = "default_parallel_slots")]
+    pub parallel_slots: u32,
+    #[serde(default = "default_true")]
+    pub kv_unified: bool,
+    #[serde(default = "default_cache_reuse")]
+    pub cache_reuse: u32,
+    #[serde(default = "default_true")]
+    pub no_warmup: bool,
+    #[serde(default)]
+    pub no_mmap: bool,
+    #[serde(default = "default_true")]
+    pub auto_fit: bool,
+    #[serde(default)]
+    pub sleep_idle_seconds: u32,
+    #[serde(default)]
+    pub slot_save_enabled: bool,
+    #[serde(default)]
+    pub speculative_mode: String,
+    #[serde(default = "default_draft_gpu_layers")]
+    pub draft_gpu_layers: i32,
+    #[serde(default)]
+    pub draft_p_min: f32,
 }
 pub const LOCAL_SERVER_DEFAULT_PORT: u16 = 48596;
 fn default_main_gpu() -> i32 {
@@ -98,6 +122,18 @@ fn default_main_gpu() -> i32 {
 }
 fn default_draft_max() -> u32 {
     16
+}
+fn default_parallel_slots() -> u32 {
+    2
+}
+fn default_cache_reuse() -> u32 {
+    256
+}
+fn default_true() -> bool {
+    true
+}
+fn default_draft_gpu_layers() -> i32 {
+    99
 }
 impl LocalServerLaunchConfig {
     pub fn effective_port(&self) -> u16 {
@@ -131,6 +167,17 @@ impl LocalServerLaunchConfig {
             port: None,
             main_gpu: -1,
             tensor_split: "".to_string(),
+            parallel_slots: default_parallel_slots(),
+            kv_unified: true,
+            cache_reuse: default_cache_reuse(),
+            no_warmup: true,
+            no_mmap: false,
+            auto_fit: true,
+            sleep_idle_seconds: 0,
+            slot_save_enabled: false,
+            speculative_mode: "".to_string(),
+            draft_gpu_layers: default_draft_gpu_layers(),
+            draft_p_min: 0.0,
         }
     }
 }
