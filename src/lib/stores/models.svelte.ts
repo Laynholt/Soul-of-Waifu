@@ -17,6 +17,7 @@ import { i18n } from '../i18n/translations.svelte';
 import { DEFAULT_LLM_SETTINGS, settingsStore } from './settings.svelte';
 import { appLogger } from '../utils/logger';
 import { sow_toast } from './toast.svelte';
+import { resetLocalPropsCache } from '../api/chat-client';
 const MODELS_DIR_KEY = 'sow_models_dir';
 const SELECTED_MODEL_KEY = 'sow_selected_model_id';
 const FAVORITES_KEY = 'sow_hf_favorites_v1';
@@ -431,6 +432,7 @@ class ModelsStore {
       const config = this.buildLaunchConfig(targetModel);
       appLogger.info('local-llm', `start requested: model="${targetModel}" ctx=${config.contextSize} layers=${config.gpuLayers}`);
       const signature = this.launchSignature();
+      resetLocalPropsCache();
       const res = await startLocalServer(config);
       this.startedSettings = signature;
       genSpeedStore.lastLocal = null;
@@ -451,6 +453,7 @@ class ModelsStore {
     this.isLoading = true;
     try {
       await stopLocalServer();
+      resetLocalPropsCache();
       this.stopStatusPolling();
       await this.refreshStatus();
       await this.refreshModels();
