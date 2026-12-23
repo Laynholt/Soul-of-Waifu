@@ -18,6 +18,7 @@ import { DEFAULT_LLM_SETTINGS, settingsStore } from './settings.svelte';
 import { appLogger } from '../utils/logger';
 import { sow_toast } from './toast.svelte';
 import { resetLocalPropsCache } from '../api/chat-client';
+import { setLocalTokenizerEndpoint, setLocalTokenizerProviderGuard } from '../utils/tokens';
 const MODELS_DIR_KEY = 'sow_models_dir';
 const SELECTED_MODEL_KEY = 'sow_selected_model_id';
 const FAVORITES_KEY = 'sow_hf_favorites_v1';
@@ -291,6 +292,15 @@ class ModelsStore {
     await this.refreshModels();
     await this.refreshStatus();
   }
+  private syncLocalTokenizer() {
+    const st = this.serverStatus;
+    if (st?.status === 'running') {
+      const endpoint = settingsStore.localLlm.serverEndpoint || `http://127.0.0.1:${st.port || DEFAULT_ENDPOINT_PORT}`;
+      setLocalTokenizerEndpoint(endpoint, st.activeModelPath || null);
+    } else if (st?.status === 'stopped' || st?.status === 'error') {
+      setLocalTokenizerEndpoint(null, null);
+    }
+  }
   async refreshStatus() {
     try {
       const status = await getLocalServerStatus();
@@ -303,6 +313,7 @@ class ModelsStore {
           this.lastWarning = null;
         }
         this.serverStatus = status;
+        this.syncLocalTokenizer();
       }
     } catch (err) {
       console.warn('[ModelsStore] Failed to get server status:', err);
@@ -446,6 +457,7 @@ class ModelsStore {
       genSpeedStore.lastLocal = null;
       if (res) {
         this.serverStatus = res;
+        this.syncLocalTokenizer();
       }
       this.startStatusPolling();
       await this.refreshModels();
@@ -462,6 +474,7 @@ class ModelsStore {
     try {
       await stopLocalServer();
       resetLocalPropsCache();
+      setLocalTokenizerEndpoint(null, null);
       this.stopStatusPolling();
       await this.refreshStatus();
       await this.refreshModels();
@@ -557,6 +570,7 @@ class ModelsStore {
           status: st.status === 'starting' ? 'running' : st.status,
           loadingStage: st.status === 'starting' ? 'ONLINE' : st.loadingStage,
         };
+        this.syncLocalTokenizer();
         return true;
       }
     } catch {}
@@ -565,3 +579,4 @@ class ModelsStore {
 }
 
 export const modelsStore = new ModelsStore();
+setLocalTokenizerProviderGuard(() => settingsStore.apiProviders.activeProvider === 'Local LLM');
