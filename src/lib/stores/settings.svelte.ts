@@ -114,6 +114,10 @@ export interface LocalLlmSettings {
   draftEnabled: boolean;
   draftFile: string;
   draftMax: number;
+  speculativeMode: 'off' | 'draft' | 'ngram-cache';
+  draftByModel: Record<string, string>;
+  draftGpuLayers: number;
+  draftPMin: number;
   mmprojEnabled: boolean;
   mmprojFile: string;
   parallelSlots: number;
@@ -442,6 +446,10 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   draftEnabled: false,
   draftFile: '',
   draftMax: 16,
+  speculativeMode: 'off',
+  draftByModel: {},
+  draftGpuLayers: 99,
+  draftPMin: 0.75,
   mmprojEnabled: false,
   mmprojFile: '',
   parallelSlots: 2,

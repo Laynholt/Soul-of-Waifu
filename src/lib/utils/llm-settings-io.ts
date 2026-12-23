@@ -32,6 +32,9 @@ export const LLM_DISK_FIELDS: Array<[string, string, LlmDiskKind]> = [
   ['draft_enabled', 'draftEnabled', 'boolean'],
   ['draft_file', 'draftFile', 'string'],
   ['draft_max', 'draftMax', 'number'],
+  ['llm_speculative_mode', 'speculativeMode', 'string'],
+  ['llm_draft_gpu_layers', 'draftGpuLayers', 'number'],
+  ['llm_draft_p_min', 'draftPMin', 'number'],
   ['mmproj_enabled', 'mmprojEnabled', 'boolean'],
   ['mmproj_file', 'mmprojFile', 'string'],
   ['llm_parallel_slots', 'parallelSlots', 'number'],
@@ -88,11 +91,21 @@ function coerce(kind: LlmDiskKind, value: unknown): number | string | boolean | 
   }
   return String(value);
 }
-export function serializeLocalLlmForDisk(llm: Record<string, any>): Record<string, number | string | boolean> {
-  const out: Record<string, number | string | boolean> = {};
+export function serializeLocalLlmForDisk(llm: Record<string, any>): Record<string, number | string | boolean | Record<string, string>> {
+  const out: Record<string, number | string | boolean | Record<string, string>> = {};
   for (const [diskKey, prop, kind] of LLM_DISK_FIELDS) {
     const v = coerce(kind, llm?.[prop]);
     if (v !== undefined) out[diskKey] = v;
+  }
+  const byModel = llm?.draftByModel;
+  if (byModel && typeof byModel === 'object' && !Array.isArray(byModel)) {
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(byModel)) {
+      if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+        clean[k] = v;
+      }
+    }
+    if (Object.keys(clean).length > 0) out.draft_by_model = clean;
   }
   return out;
 }
@@ -118,6 +131,25 @@ export function applyLocalLlmFromDisk<T extends Record<string, any>>(llm: T, ms:
       loaded[prop] = v;
       applied++;
     }
+  }
+  if ('draft_by_model' in ms && ms.draft_by_model) {
+    let rawMap = ms.draft_by_model;
+    if (typeof rawMap === 'string') {
+      try { rawMap = JSON.parse(rawMap); } catch { rawMap = null; }
+    }
+    if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+      const clean: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rawMap as Record<string, unknown>)) {
+        if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+          clean[k] = v;
+        }
+      }
+      (llm as Record<string, any>).draftByModel = clean;
+      applied++;
+    }
+  }
+  if (!('llm_speculative_mode' in ms) && loaded.draftEnabled === true) {
+    (llm as Record<string, any>).speculativeMode = 'draft';
   }
   Object.assign(llm, inferSamplerSwitches(loaded));
   return { llm, applied };

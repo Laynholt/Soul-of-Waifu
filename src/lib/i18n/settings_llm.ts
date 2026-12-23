@@ -169,6 +169,16 @@ export interface SettingsLlmTranslations {
     mtpNoFileHint: string;
     mtpMaxLabel: string;
     mtpMaxTip: string;
+    specModeLabel: string;
+    specModeTip: string;
+    specModeOff: string;
+    specModeDraft: string;
+    specModeNgram: string;
+    specNgramHint: string;
+    mtpGpuLayersLabel: string;
+    mtpGpuLayersTip: string;
+    mtpAutoBadge: string;
+    mtpArchMismatch: string;
     mmprojSection: string;
     mmprojEnable: string;
     mmprojEnableTip: string;
@@ -421,6 +431,16 @@ export const ruSettingsLlm: SettingsLlmTranslations = {
     mtpNoFileHint: 'Выберите draft-файл, иначе флаг не будет передан.',
     mtpMaxLabel: 'Draft-max',
     mtpMaxTip: 'Сколько черновых токенов предсказывать за шаг (--spec-draft-n-max). Больше — быстрее, но промахи дороже. По умолчанию 16.',
+    specModeLabel: 'Режим спекулятивного декодирования',
+    specModeTip: 'Выберите способ ускорения генерации: выкл, отдельная MTP/draft-модель или универсальный N-gram кэш без доп. файла и VRAM.',
+    specModeOff: 'Выключено',
+    specModeDraft: 'MTP / Draft-модель',
+    specModeNgram: 'Универсальный N-gram кэш (без draft-файла)',
+    specNgramHint: 'Использует --spec-type ngram-cache: не требует отдельного GGUF и дополнительной VRAM. Ускоряет повторяющиеся формулировки и диалоги.',
+    mtpGpuLayersLabel: 'Слои GPU для draft (-ngld)',
+    mtpGpuLayersTip: 'Сколько слоёв черновой модели выгрузить на GPU (--gpu-layers-draft). 99 = все слои.',
+    mtpAutoBadge: 'авто',
+    mtpArchMismatch: 'Draft-модель пропущена: архитектура «{draft}» несовместима с основной моделью «{main}».',
     mmprojSection: 'VISION-ПРОЕКТОР (MMPROJ)',
     mmprojEnable: 'Включить mmproj',
     mmprojEnableTip: 'Запускать сервер с --mmproj: проектор для понимания изображений мультимодальными моделями. После изменения перезапустите модель.',
@@ -673,6 +693,16 @@ export const enSettingsLlm: SettingsLlmTranslations = {
     mtpNoFileHint: 'Select a draft file, otherwise the flag will not be passed.',
     mtpMaxLabel: 'Draft max',
     mtpMaxTip: 'How many draft tokens to predict per step (--spec-draft-n-max). Higher is faster but misses cost more. Default 16.',
+    specModeLabel: 'Speculative decoding mode',
+    specModeTip: 'Choose generation speedup mode: Off, dedicated MTP/draft model, or universal N-gram cache requiring zero extra VRAM and no draft file.',
+    specModeOff: 'Off',
+    specModeDraft: 'MTP / Draft model',
+    specModeNgram: 'Universal N-gram cache (no draft file)',
+    specNgramHint: 'Uses --spec-type ngram-cache: requires no draft GGUF and zero extra VRAM. Speeds up recurring phrases and dialogue patterns.',
+    mtpGpuLayersLabel: 'Draft GPU layers (-ngld)',
+    mtpGpuLayersTip: 'Number of draft model layers to offload to GPU (--gpu-layers-draft). 99 = all layers.',
+    mtpAutoBadge: 'auto',
+    mtpArchMismatch: 'Skipped draft model: architecture "{draft}" is incompatible with main model "{main}".',
     mmprojSection: 'VISION PROJECTOR (MMPROJ)',
     mmprojEnable: 'Enable mmproj',
     mmprojEnableTip: 'Launch the server with --mmproj: projector for image understanding by multimodal models. Restart the model after making changes.',

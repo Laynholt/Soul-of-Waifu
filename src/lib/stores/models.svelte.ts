@@ -24,6 +24,19 @@ const SELECTED_MODEL_KEY = 'sow_selected_model_id';
 const FAVORITES_KEY = 'sow_hf_favorites_v1';
 export const DEFAULT_MODELS_DIR = 'assets/local_llm';
 const DEFAULT_ENDPOINT_PORT = 48596;
+
+export function archBaseFamily(arch: string | undefined | null): string {
+  const norm = (arch || '').trim().toLowerCase();
+  if (!norm) return '';
+  return norm.replace(/(?:[-_]?(?:moe|mtp|next|vl|coder|instruct|draft))+$/i, '');
+}
+
+export function isDraftArchCompatible(mainArch?: string | null, draftArch?: string | null): boolean {
+  const a = archBaseFamily(mainArch);
+  const b = archBaseFamily(draftArch);
+  if (!a || !b) return true;
+  return a === b;
+}
 export function resolvePortFromEndpoint(endpoint: string | undefined): number {
   try {
     const parsed = new URL(endpoint || '');
@@ -341,6 +354,36 @@ class ModelsStore {
     if (sameFamily.length > 1 || matches.length !== 1) return '';
     return matches[0].fullPath;
   }
+  resolveDraftAutoFile(modelPath?: string): string {
+    if (!this.models.length) return '';
+    const path = modelPath ??
+      this.models.find((m) => m.id === this.selectedModelId)?.fullPath ??
+      this.models.find((m) => m.isLoaded)?.fullPath;
+    if (!path) return '';
+    const byModel = settingsStore.localLlm.draftByModel;
+    if (byModel && typeof byModel === 'object') {
+      const bound = byModel[path] || byModel[path.split(/[/\\]/).pop() || ''];
+      if (bound?.trim()) {
+        const hit = this.models.find(
+          (m) => m.fullPath !== path && (m.fullPath === bound || m.fileName.toLowerCase() === bound.toLowerCase()),
+        );
+        if (hit) return hit.fullPath;
+      }
+    }
+    const cands = this.models.filter((m) => m.fullPath !== path && /(?:^|[-_.])mtp(?:[-_.]|$)/i.test(m.fileName));
+    if (!cands.length) return '';
+    const directory = (file: string) => file.replace(/[^/\\]+$/, '');
+    const local = cands.filter((m) => directory(m.fullPath) === directory(path));
+    const base = path.split(/[/\\]/).pop()!.replace(/\.gguf$/i, '').toLowerCase();
+    const family = base.replace(/(?:[-_.]i1)?[-_.](?:i?q\d[\w-]*|bf16|f16|f32)$/i, '');
+    const candidates = local.length ? local : cands;
+    const exact = candidates.filter((m) => family && m.fileName.toLowerCase().includes(family));
+    if (exact.length === 1) return exact[0].fullPath;
+    const prefix = base.split(/[-_]/)[0];
+    const matches = candidates.filter((m) => prefix && m.fileName.toLowerCase().includes(prefix));
+    if (matches.length === 1) return matches[0].fullPath;
+    return local.length === 1 ? local[0].fullPath : '';
+  }
   private resolveExtraFile(fileName: string | undefined, kind: 'draft' | 'mmproj'): string {
     const name = (fileName || '').trim();
     if (!name) return '';
@@ -361,11 +404,30 @@ class ModelsStore {
     const llm = settingsStore.localLlm;
     const ctx = llm.contextSize ?? 8192;
     const promptBatchSize = llm.promptBatchSize ?? DEFAULT_LLM_SETTINGS.promptBatchSize;
+    const speculativeMode = llm.speculativeMode || (llm.draftEnabled ? 'draft' : 'off');
     let draftModel = '';
-    if ((llm as { draftEnabled?: boolean }).draftEnabled) {
-      const file = (llm as { draftFile?: string }).draftFile;
-      if (file?.trim()) {
-        draftModel = this.resolveExtraFile(file, 'draft');
+    if (speculativeMode === 'draft') {
+      const modelFileName = modelPath.split(/[/\\]/).pop() || '';
+      const bound = llm.draftByModel?.[modelPath] || llm.draftByModel?.[modelFileName] || '';
+      const rawDraft = bound.trim() || llm.draftFile?.trim() || this.resolveDraftAutoFile(modelPath);
+      if (rawDraft) {
+        const resolvedDraft = this.resolveExtraFile(rawDraft, 'draft');
+        if (resolvedDraft && resolvedDraft !== modelPath) {
+          const mainItem = this.models.find((m) => m.fullPath === modelPath);
+          const draftItem = this.models.find((m) => m.fullPath === resolvedDraft);
+          if (!isDraftArchCompatible(mainItem?.meta?.architecture, draftItem?.meta?.architecture)) {
+            sow_toast(
+              i18n.t.settings.llm.draftVision.mtpArchMismatch
+                .replace('{main}', mainItem?.meta?.architecture || '?')
+                .replace('{draft}', draftItem?.meta?.architecture || '?'),
+              'Local LLM',
+              'warning',
+              6000,
+            );
+          } else {
+            draftModel = resolvedDraft;
+          }
+        }
       }
     }
     let mmprojPath = '';
@@ -411,6 +473,9 @@ class ModelsStore {
       noMmap: llm.noMmap ?? DEFAULT_LLM_SETTINGS.noMmap,
       autoFit: llm.autoFit ?? DEFAULT_LLM_SETTINGS.autoFit,
       sleepIdleSeconds: llm.sleepIdleSeconds ?? DEFAULT_LLM_SETTINGS.sleepIdleSeconds,
+      speculativeMode,
+      draftGpuLayers: llm.draftGpuLayers ?? DEFAULT_LLM_SETTINGS.draftGpuLayers,
+      draftPMin: llm.draftPMin ?? DEFAULT_LLM_SETTINGS.draftPMin,
     };
   }
 
@@ -422,7 +487,8 @@ class ModelsStore {
       s.cpuMoeLayers, s.moeCacheMib, s.moeCacheCpuShare, s.chatTemplate, s.enableReasoningMode,
       s.reasoningEffort, s.draftEnabled, s.draftFile, s.draftMax, s.mmprojEnabled, s.mmprojFile,
       s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint),
-      s.parallelSlots, s.kvUnified, s.cacheReuse, s.noWarmup, s.noMmap, s.autoFit, s.sleepIdleSeconds]);
+      s.parallelSlots, s.kvUnified, s.cacheReuse, s.noWarmup, s.noMmap, s.autoFit, s.sleepIdleSeconds,
+      s.speculativeMode, s.draftByModel, s.draftGpuLayers, s.draftPMin]);
   }
   get restartRequired() {
     return this.serverStatus.status === 'running' && !!this.startedSettings && this.startedSettings !== this.launchSignature();

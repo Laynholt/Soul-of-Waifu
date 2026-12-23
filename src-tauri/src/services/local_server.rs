@@ -496,12 +496,27 @@ impl LocalServerService {
         }
         if !config.draft_model.trim().is_empty() {
             let draft = config.draft_model.trim().to_string();
-            let spec = if draft.to_lowercase().contains("mtp") { "draft-mtp" } else { "draft-simple" };
+            let draft_is_mtp = draft.to_lowercase().contains("mtp")
+                || crate::services::gguf_meta::read_gguf_meta(Path::new(&draft))
+                    .map(|m| m.architecture.to_lowercase().contains("mtp"))
+                    .unwrap_or(false);
+            let spec = if draft_is_mtp { "draft-mtp" } else { "draft-simple" };
             args.extend(["--model-draft".to_string(), draft]);
-            args.extend(["--spec-type".to_string(), spec.to_string()]);
+            if caps.spec_type {
+                args.extend(["--spec-type".to_string(), spec.to_string()]);
+            }
             if config.draft_max > 0 {
                 args.extend(["--spec-draft-n-max".to_string(), config.draft_max.to_string()]);
             }
+            if !is_cpu && caps.gpu_layers_draft && config.draft_gpu_layers >= 0 {
+                args.extend(["--gpu-layers-draft".to_string(), config.draft_gpu_layers.to_string()]);
+            }
+            if config.draft_p_min.is_finite() && config.draft_p_min > 0.0 {
+                let p_min = config.draft_p_min.clamp(0.01, 1.0);
+                args.extend(["--draft-p-min".to_string(), format!("{:.2}", p_min)]);
+            }
+        } else if config.speculative_mode.trim().eq_ignore_ascii_case("ngram-cache") && caps.spec_type {
+            args.extend(["--spec-type".to_string(), "ngram-cache".to_string()]);
         }
         if !config.mmproj_path.trim().is_empty() {
             args.extend(["--mmproj".to_string(), config.mmproj_path.trim().to_string()]);
@@ -1940,5 +1955,43 @@ usage: llama-server [options]
         assert_eq!(args.iter().filter(|a| a.as_str() == "--cache-reuse").count(), 1);
         assert!(has_flag_pair(&args, "--parallel", "1"));
         assert!(has_flag_pair(&args, "--cache-reuse", "0"));
+    }
+
+    #[test]
+    fn test_mtp_draft_emits_ngld_and_p_min() {
+        let mut cfg = LocalServerLaunchConfig::test_config("qwen3.gguf", 99, 8192);
+        cfg.compute_device = "GPU".to_string();
+        cfg.draft_model = "qwen3-mtp.gguf".to_string();
+        cfg.draft_gpu_layers = 99;
+        cfg.draft_p_min = 0.75;
+        let caps = ServerCapabilities::upstream_default();
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--model-draft", "qwen3-mtp.gguf"));
+        assert!(has_flag_pair(&args, "--spec-type", "draft-mtp"));
+        assert!(has_flag_pair(&args, "--gpu-layers-draft", "99"));
+        assert!(has_flag_pair(&args, "--draft-p-min", "0.75"));
+    }
+
+    #[test]
+    fn test_ngram_cache_without_draft_file() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.draft_model = "".to_string();
+        cfg.speculative_mode = "ngram-cache".to_string();
+        let caps = ServerCapabilities::upstream_default();
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--spec-type", "ngram-cache"));
+        assert!(!args.iter().any(|a| a == "--model-draft"));
+    }
+
+    #[test]
+    fn test_ngram_cache_omitted_when_unsupported() {
+        let mut cfg = LocalServerLaunchConfig::test_config("model.gguf", 99, 8192);
+        cfg.draft_model = "".to_string();
+        cfg.speculative_mode = "ngram-cache".to_string();
+        let mut caps = ServerCapabilities::upstream_default();
+        caps.spec_type = false;
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(!args.iter().any(|a| a == "--spec-type"));
+        assert!(!args.iter().any(|a| a == "ngram-cache"));
     }
 }

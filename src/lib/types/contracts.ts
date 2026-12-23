@@ -570,6 +570,9 @@ export interface LocalServerLaunchConfig {
   autoFit?: boolean;
   sleepIdleSeconds?: number;
   slotSaveEnabled?: boolean;
+  speculativeMode?: string;
+  draftGpuLayers?: number;
+  draftPMin?: number;
 }
 export interface LocalServerStatus {
   launchArgs?: string[];

@@ -416,14 +416,48 @@
   const tDv = $derived(i18n.t.settings.llm.draftVision);
 
 
-  const activeMainFile = $derived.by(() => {
+  const activeMainModel = $derived.by(() => {
     const models = modelsStore.models;
     return (
-      models.find((m) => m.id === modelsStore.selectedModelId)?.fileName ??
-      models.find((m) => m.isLoaded)?.fileName ??
-      ''
+      models.find((m) => m.id === modelsStore.selectedModelId) ??
+      models.find((m) => m.isLoaded) ??
+      null
     );
   });
+  const activeMainFile = $derived(activeMainModel?.fileName ?? '');
+  const activeMainPath = $derived(activeMainModel?.fullPath ?? '');
+  const effectiveSpecMode = $derived(
+    settingsStore.localLlm.speculativeMode || (settingsStore.localLlm.draftEnabled ? 'draft' : 'off'),
+  );
+  const currentDraftValue = $derived.by(() => {
+    if (activeMainPath && settingsStore.localLlm.draftByModel?.[activeMainPath]) {
+      return settingsStore.localLlm.draftByModel[activeMainPath];
+    }
+    return settingsStore.localLlm.draftFile || '';
+  });
+  const draftAutoFile = $derived.by(() => {
+    if (currentDraftValue.trim()) return '';
+    return modelsStore.resolveDraftAutoFile(activeMainPath || undefined);
+  });
+
+  function setDraftSelection(val: string) {
+    if (activeMainPath) {
+      const next = { ...(settingsStore.localLlm.draftByModel || {}) };
+      if (val.trim()) next[activeMainPath] = val;
+      else delete next[activeMainPath];
+      settingsStore.localLlm.draftByModel = next;
+    } else {
+      settingsStore.localLlm.draftFile = val;
+    }
+    settingsStore.saveLocalLlm();
+  }
+
+  function setSpeculativeMode(mode: string) {
+    const normalized = mode === 'draft' || mode === 'ngram-cache' ? mode : 'off';
+    settingsStore.localLlm.speculativeMode = normalized;
+    settingsStore.localLlm.draftEnabled = normalized === 'draft';
+    settingsStore.saveLocalLlm();
+  }
 
   const draftOptions = $derived(
     modelsStore.models.map((m) => ({
@@ -448,6 +482,11 @@
   });
 
   function clearDraftFile() {
+    if (activeMainPath && settingsStore.localLlm.draftByModel?.[activeMainPath]) {
+      const next = { ...settingsStore.localLlm.draftByModel };
+      delete next[activeMainPath];
+      settingsStore.localLlm.draftByModel = next;
+    }
     settingsStore.localLlm.draftFile = '';
     settingsStore.saveLocalLlm();
   }
@@ -1609,86 +1648,114 @@
         <SettingsSectionHeader icon={Zap} title={tDv.mtpSection} />
         <div class="flex flex-col gap-4 min-w-0">
           <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mtpEnable}</span>
+            <label for="spec-mode-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{tDv.specModeLabel}</span>
               <span
                 class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mtpEnableTip, position: 'top' }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </span>
-            <div class="md:col-span-8 min-w-0">
-              <SowSwitch
-                checked={settingsStore.localLlm.draftEnabled}
-                onchange={(v) => {
-                  settingsStore.localLlm.draftEnabled = v;
-                  settingsStore.saveLocalLlm();
-                }}
-                ariaLabel={tDv.mtpEnable}
-              />
-            </div>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <label for="mtp-draft-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mtpFileLabel}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mtpFileTip, position: 'top' }}
+                use:tooltip={{ text: tDv.specModeTip, position: 'top' }}
               >
                 <HelpCircle class="w-3.5 h-3.5" />
               </span>
             </label>
-            <div class="md:col-span-8 min-w-0 flex items-center gap-2">
-              <div class="flex-1 min-w-0">
-                <SowSelect
-                  id="mtp-draft-select"
-                  bind:value={settingsStore.localLlm.draftFile}
-                  options={draftOptions}
-                  placeholder={tDv.mtpFilePh}
-                  disabled={!settingsStore.localLlm.draftEnabled}
-                  searchable={true}
+            <div class="md:col-span-8 min-w-0">
+              <SowSelect
+                id="spec-mode-select"
+                value={effectiveSpecMode}
+                options={[
+                  { value: 'off', label: tDv.specModeOff },
+                  { value: 'draft', label: tDv.specModeDraft },
+                  { value: 'ngram-cache', label: tDv.specModeNgram },
+                ]}
+                onchange={(val) => setSpeculativeMode(String(val))}
+              />
+            </div>
+          </div>
+          {#if effectiveSpecMode === 'ngram-cache'}
+            <p class="text-[11px] text-white/60 leading-relaxed">{tDv.specNgramHint}</p>
+          {/if}
+          {#if effectiveSpecMode === 'draft'}
+            <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+              <label for="mtp-draft-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+                <span class="truncate">{tDv.mtpFileLabel}</span>
+                <span
+                  class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                  use:tooltip={{ text: tDv.mtpFileTip, position: 'top' }}
+                >
+                  <HelpCircle class="w-3.5 h-3.5" />
+                </span>
+              </label>
+              <div class="md:col-span-8 min-w-0 flex items-center gap-2">
+                <div class="flex-1 min-w-0">
+                  <SowSelect
+                    id="mtp-draft-select"
+                    value={currentDraftValue}
+                    options={draftOptions}
+                    placeholder={draftAutoFile ? `${tDv.mtpAutoBadge}: ${draftAutoFile.split(/[/\\]/).pop()}` : tDv.mtpFilePh}
+                    searchable={true}
+                    onchange={(val) => setDraftSelection(String(val || ''))}
+                  />
+                </div>
+                {#if currentDraftValue}
+                  <button
+                    type="button"
+                    onclick={clearDraftFile}
+                    class="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                    use:tooltip={{ text: tDv.clearFile, position: 'top' }}
+                  >
+                    <X class="w-4 h-4" />
+                  </button>
+                {/if}
+              </div>
+            </div>
+            {#if !currentDraftValue.trim() && !draftAutoFile}
+              <p class="text-[11px] text-amber-300/80 italic">{tDv.mtpNoFileHint}</p>
+            {/if}
+            <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+              <label for="mtp-draft-max" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+                <span class="truncate">{tDv.mtpMaxLabel}</span>
+                <span
+                  class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                  use:tooltip={{ text: tDv.mtpMaxTip, position: 'top' }}
+                >
+                  <HelpCircle class="w-3.5 h-3.5" />
+                </span>
+              </label>
+              <div class="md:col-span-8 min-w-0 max-w-56">
+                <SowSpinBox
+                  id="mtp-draft-max"
+                  min={1}
+                  max={64}
+                  step={1}
+                  bind:value={settingsStore.localLlm.draftMax}
                   onchange={() => settingsStore.saveLocalLlm()}
                 />
               </div>
-              {#if settingsStore.localLlm.draftFile}
-                <button
-                  type="button"
-                  onclick={clearDraftFile}
-                  disabled={!settingsStore.localLlm.draftEnabled}
-                  class="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
-                  use:tooltip={{ text: tDv.clearFile, position: 'top' }}
-                >
-                  <X class="w-4 h-4" />
-                </button>
-              {/if}
             </div>
-          </div>
-          {#if settingsStore.localLlm.draftEnabled && !settingsStore.localLlm.draftFile?.trim()}
-            <p class="text-[11px] text-amber-300/80 italic">{tDv.mtpNoFileHint}</p>
-          {/if}
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <label for="mtp-draft-max" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mtpMaxLabel}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mtpMaxTip, position: 'top' }}
+            <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+              <label
+                for="draft-gpu-layers-slider"
+                class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
               >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </label>
-            <div class="md:col-span-8 min-w-0 max-w-56">
-              <SowSpinBox
-                id="mtp-draft-max"
-                min={1}
-                max={64}
-                step={1}
-                bind:value={settingsStore.localLlm.draftMax}
-                disabled={!settingsStore.localLlm.draftEnabled}
-                onchange={() => settingsStore.saveLocalLlm()}
-              />
+                <span class="truncate">{tDv.mtpGpuLayersLabel}</span>
+                <span
+                  class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                  use:tooltip={{ text: tDv.mtpGpuLayersTip, position: 'top' }}
+                >
+                  <HelpCircle class="w-3.5 h-3.5" />
+                </span>
+              </label>
+              <div class="flex-1 w-full min-w-0">
+                <SowSlider
+                  min={0}
+                  max={99}
+                  step={1}
+                  showInput={true}
+                  bind:value={settingsStore.localLlm.draftGpuLayers}
+                  onchange={() => settingsStore.saveLocalLlm()}
+                />
+              </div>
             </div>
-          </div>
+          {/if}
         </div>
         <SettingsSectionHeader icon={Eye} title={tDv.mmprojSection} />
         <div class="flex flex-col gap-4 min-w-0">
