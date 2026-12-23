@@ -552,6 +552,14 @@ export interface LocalServerLaunchConfig {
   port?: number;
   mainGpu?: number;
   tensorSplit?: string;
+  parallelSlots?: number;
+  kvUnified?: boolean;
+  cacheReuse?: number;
+  noWarmup?: boolean;
+  noMmap?: boolean;
+  autoFit?: boolean;
+  sleepIdleSeconds?: number;
+  slotSaveEnabled?: boolean;
 }
 export interface LocalServerStatus {
   launchArgs?: string[];

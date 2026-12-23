@@ -116,6 +116,13 @@ export interface LocalLlmSettings {
   draftMax: number;
   mmprojEnabled: boolean;
   mmprojFile: string;
+  parallelSlots: number;
+  kvUnified: boolean;
+  cacheReuse: number;
+  noWarmup: boolean;
+  noMmap: boolean;
+  autoFit: boolean;
+  sleepIdleSeconds: number;
   promptCacheFriendlyOrder: boolean;
   useEndpointSamplers: boolean;
   enableAdvancedSampling: boolean;
@@ -417,7 +424,7 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   computeDevice: 'GPU',
   gpuBackend: 'Vulkan',
   cudaVariant: '12.4',
-  kvCacheType: 'f16',
+  kvCacheType: 'q8_0',
   enableMlock: false,
   enableFlashAttention: true,
   enableReasoningMode: true,
@@ -425,7 +432,7 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   cpuMoeLayers: 0, moeCacheMib:0, moeCacheCpuShare:0,
   microBatchSize: 512,
   valueCacheType: 'auto',
-  promptBatchSize: 512,
+  promptBatchSize: 2048,
   cpuThreads: 0,
   customArgs: '',
   mainGpu: -1,
@@ -437,6 +444,13 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   draftMax: 16,
   mmprojEnabled: false,
   mmprojFile: '',
+  parallelSlots: 2,
+  kvUnified: true,
+  cacheReuse: 256,
+  noWarmup: true,
+  noMmap: false,
+  autoFit: true,
+  sleepIdleSeconds: 0,
   promptCacheFriendlyOrder: true,
   useEndpointSamplers: false,
   enableAdvancedSampling: false,

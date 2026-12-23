@@ -393,6 +393,13 @@ class ModelsStore {
       mainGpu: llm.mainGpu ?? -1,
       tensorSplit: llm.tensorSplit || '',
       port: resolvePortFromEndpoint(llm.serverEndpoint),
+      parallelSlots: llm.parallelSlots ?? DEFAULT_LLM_SETTINGS.parallelSlots,
+      kvUnified: llm.kvUnified ?? DEFAULT_LLM_SETTINGS.kvUnified,
+      cacheReuse: llm.cacheReuse ?? DEFAULT_LLM_SETTINGS.cacheReuse,
+      noWarmup: llm.noWarmup ?? DEFAULT_LLM_SETTINGS.noWarmup,
+      noMmap: llm.noMmap ?? DEFAULT_LLM_SETTINGS.noMmap,
+      autoFit: llm.autoFit ?? DEFAULT_LLM_SETTINGS.autoFit,
+      sleepIdleSeconds: llm.sleepIdleSeconds ?? DEFAULT_LLM_SETTINGS.sleepIdleSeconds,
     };
   }
 
@@ -403,7 +410,8 @@ class ModelsStore {
       s.enableMlock, s.kvCacheType, s.valueCacheType, s.promptBatchSize, s.microBatchSize, s.cpuThreads,
       s.cpuMoeLayers, s.moeCacheMib, s.moeCacheCpuShare, s.chatTemplate, s.enableReasoningMode,
       s.reasoningEffort, s.draftEnabled, s.draftFile, s.draftMax, s.mmprojEnabled, s.mmprojFile,
-      s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint)]);
+      s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint),
+      s.parallelSlots, s.kvUnified, s.cacheReuse, s.noWarmup, s.noMmap, s.autoFit, s.sleepIdleSeconds]);
   }
   get restartRequired() {
     return this.serverStatus.status === 'running' && !!this.startedSettings && this.startedSettings !== this.launchSignature();

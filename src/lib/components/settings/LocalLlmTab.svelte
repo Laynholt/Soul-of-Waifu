@@ -1476,6 +1476,133 @@
               />
             </div>
           </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0 pt-1">
+            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{i18n.t.settings.llm.performance.promptCacheLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: i18n.t.settings.llm.performance.promptCacheTooltip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </span>
+            <div class="md:col-span-8 min-w-0">
+              <SowSwitch
+                checked={settingsStore.localLlm.promptCacheFriendlyOrder !== false}
+                onchange={(v) => {
+                  settingsStore.localLlm.promptCacheFriendlyOrder = v;
+                  settingsStore.localLlm.kvUnified = v;
+                  settingsStore.localLlm.parallelSlots = v ? 2 : 1;
+                  settingsStore.saveLocalLlm();
+                }}
+                ariaLabel={i18n.t.settings.llm.performance.promptCacheLabel}
+              />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{i18n.t.settings.llm.performance.autoFitLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: i18n.t.settings.llm.performance.autoFitTooltip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </span>
+            <div class="md:col-span-8 min-w-0">
+              <SowSwitch
+                checked={settingsStore.localLlm.autoFit !== false}
+                onchange={(v) => {
+                  settingsStore.localLlm.autoFit = v;
+                  settingsStore.saveLocalLlm();
+                }}
+                ariaLabel={i18n.t.settings.llm.performance.autoFitLabel}
+              />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{i18n.t.settings.llm.performance.noMmapLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: i18n.t.settings.llm.performance.noMmapTooltip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </span>
+            <div class="md:col-span-8 min-w-0">
+              <SowSwitch
+                checked={settingsStore.localLlm.noMmap === true}
+                onchange={(v) => {
+                  settingsStore.localLlm.noMmap = v;
+                  settingsStore.saveLocalLlm();
+                }}
+                ariaLabel={i18n.t.settings.llm.performance.noMmapLabel}
+              />
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+            <label
+              for="cache-reuse-slider"
+              class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
+            >
+              <span class="truncate">{i18n.t.settings.llm.performance.cacheReuseLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: i18n.t.settings.llm.performance.cacheReuseTooltip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="flex-1 w-full min-w-0">
+              <SowSlider
+                min={0}
+                max={2048}
+                step={64}
+                showInput={true}
+                bind:value={settingsStore.localLlm.cacheReuse}
+                onchange={() => settingsStore.saveLocalLlm()}
+              />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <label
+              for="sleep-idle-spinbox"
+              class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0"
+            >
+              <span class="truncate">{i18n.t.settings.llm.performance.sleepIdleLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: i18n.t.settings.llm.performance.sleepIdleTooltip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="md:col-span-8 min-w-0 flex flex-wrap items-center gap-2">
+              <div class="w-36">
+                <SowSpinBox
+                  id="sleep-idle-spinbox"
+                  min={0}
+                  max={86400}
+                  step={60}
+                  bind:value={settingsStore.localLlm.sleepIdleSeconds}
+                  onchange={() => settingsStore.saveLocalLlm()}
+                />
+              </div>
+              {#each [[0, i18n.t.settings.llm.performance.sleepPresetOff], [300, i18n.t.settings.llm.performance.sleepPreset5m], [900, i18n.t.settings.llm.performance.sleepPreset15m]] as [secs, label]}
+                <button
+                  type="button"
+                  onclick={() => {
+                    settingsStore.localLlm.sleepIdleSeconds = Number(secs);
+                    settingsStore.saveLocalLlm();
+                  }}
+                  class="h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer {settingsStore.localLlm.sleepIdleSeconds === secs ? 'bg-white/15 border-white/40 text-white' : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-white/70 hover:text-white'}"
+                >
+                  {label}
+                </button>
+              {/each}
+            </div>
+          </div>
         </div>
       </SettingsCard>
       <SettingsCard>
