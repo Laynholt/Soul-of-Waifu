@@ -16,6 +16,7 @@
     "version:check": "node scripts/check-version.mjs",
     "version:bump": "node scripts/bump-version.mjs",
     "content-pack:build": "node scripts/build-content-pack.mjs",
+    "bench:local": "node scripts/bench-local-llm.mjs",
     "verify": "pnpm version:check && pnpm check && pnpm i18n:check:ci"
   },
   "devDependencies": {
