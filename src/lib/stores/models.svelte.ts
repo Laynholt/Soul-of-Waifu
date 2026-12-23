@@ -37,6 +37,46 @@ export function isDraftArchCompatible(mainArch?: string | null, draftArch?: stri
   if (!a || !b) return true;
   return a === b;
 }
+
+export function selectAutoDraft(
+  models: Array<{ fileName: string; fullPath: string; meta?: { architecture?: string | null } | null }>,
+  mainPath: string,
+  draftByModel?: Record<string, string>,
+): string {
+  if (!models.length || !mainPath) return '';
+  const fileNameKey = mainPath.split(/[/\\]/).pop() || '';
+  if (draftByModel && typeof draftByModel === 'object') {
+    const hasExact = Object.prototype.hasOwnProperty.call(draftByModel, mainPath);
+    const hasName = fileNameKey && Object.prototype.hasOwnProperty.call(draftByModel, fileNameKey);
+    if (hasExact || hasName) {
+      const bound = (hasExact ? draftByModel[mainPath] : draftByModel[fileNameKey]) || '';
+      if (!bound.trim()) return '';
+      const hit = models.find(
+        (m) => m.fullPath !== mainPath && (m.fullPath === bound || m.fileName.toLowerCase() === bound.toLowerCase()),
+      );
+      return hit ? hit.fullPath : '';
+    }
+  }
+  const mainArch = models.find((m) => m.fullPath === mainPath)?.meta?.architecture;
+  const cands = models.filter(
+    (m) =>
+      m.fullPath !== mainPath &&
+      /(?:^|[-_.])mtp(?:[-_.]|$)/i.test(m.fileName) &&
+      isDraftArchCompatible(mainArch, m.meta?.architecture),
+  );
+  if (!cands.length) return '';
+  const directory = (file: string) => file.replace(/[^/\\]+$/, '');
+  const local = cands.filter((m) => directory(m.fullPath) === directory(mainPath));
+  const base = fileNameKey.replace(/\.gguf$/i, '').toLowerCase();
+  const family = base.replace(/(?:[-_.]i1)?[-_.](?:i?q\d[\w-]*|bf16|f16|f32)$/i, '');
+  const candidates = local.length ? local : cands;
+  const exact = candidates.filter((m) => family && m.fileName.toLowerCase().includes(family));
+  if (exact.length === 1) return exact[0].fullPath;
+  const prefix = base.split(/[-_]/)[0];
+  const matches = candidates.filter((m) => prefix && m.fileName.toLowerCase().includes(prefix));
+  if (matches.length === 1) return matches[0].fullPath;
+  return local.length === 1 ? local[0].fullPath : '';
+}
 export function resolvePortFromEndpoint(endpoint: string | undefined): number {
   try {
     const parsed = new URL(endpoint || '');
@@ -360,29 +400,7 @@ class ModelsStore {
       this.models.find((m) => m.id === this.selectedModelId)?.fullPath ??
       this.models.find((m) => m.isLoaded)?.fullPath;
     if (!path) return '';
-    const byModel = settingsStore.localLlm.draftByModel;
-    if (byModel && typeof byModel === 'object') {
-      const bound = byModel[path] || byModel[path.split(/[/\\]/).pop() || ''];
-      if (bound?.trim()) {
-        const hit = this.models.find(
-          (m) => m.fullPath !== path && (m.fullPath === bound || m.fileName.toLowerCase() === bound.toLowerCase()),
-        );
-        if (hit) return hit.fullPath;
-      }
-    }
-    const cands = this.models.filter((m) => m.fullPath !== path && /(?:^|[-_.])mtp(?:[-_.]|$)/i.test(m.fileName));
-    if (!cands.length) return '';
-    const directory = (file: string) => file.replace(/[^/\\]+$/, '');
-    const local = cands.filter((m) => directory(m.fullPath) === directory(path));
-    const base = path.split(/[/\\]/).pop()!.replace(/\.gguf$/i, '').toLowerCase();
-    const family = base.replace(/(?:[-_.]i1)?[-_.](?:i?q\d[\w-]*|bf16|f16|f32)$/i, '');
-    const candidates = local.length ? local : cands;
-    const exact = candidates.filter((m) => family && m.fileName.toLowerCase().includes(family));
-    if (exact.length === 1) return exact[0].fullPath;
-    const prefix = base.split(/[-_]/)[0];
-    const matches = candidates.filter((m) => prefix && m.fileName.toLowerCase().includes(prefix));
-    if (matches.length === 1) return matches[0].fullPath;
-    return local.length === 1 ? local[0].fullPath : '';
+    return selectAutoDraft(this.models, path, settingsStore.localLlm.draftByModel);
   }
   private resolveExtraFile(fileName: string | undefined, kind: 'draft' | 'mmproj'): string {
     const name = (fileName || '').trim();
@@ -408,8 +426,18 @@ class ModelsStore {
     let draftModel = '';
     if (speculativeMode === 'draft') {
       const modelFileName = modelPath.split(/[/\\]/).pop() || '';
-      const bound = llm.draftByModel?.[modelPath] || llm.draftByModel?.[modelFileName] || '';
-      const rawDraft = bound.trim() || llm.draftFile?.trim() || this.resolveDraftAutoFile(modelPath);
+      const byModel = llm.draftByModel || {};
+      const hasBound =
+        Object.prototype.hasOwnProperty.call(byModel, modelPath) ||
+        (modelFileName && Object.prototype.hasOwnProperty.call(byModel, modelFileName));
+      const boundVal = Object.prototype.hasOwnProperty.call(byModel, modelPath)
+        ? byModel[modelPath]
+        : modelFileName
+          ? byModel[modelFileName]
+          : undefined;
+      const rawDraft = hasBound
+        ? (boundVal || '').trim()
+        : llm.draftFile?.trim() || this.resolveDraftAutoFile(modelPath);
       if (rawDraft) {
         const resolvedDraft = this.resolveExtraFile(rawDraft, 'draft');
         if (resolvedDraft && resolvedDraft !== modelPath) {

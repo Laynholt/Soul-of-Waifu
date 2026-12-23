@@ -430,8 +430,9 @@
     settingsStore.localLlm.speculativeMode || (settingsStore.localLlm.draftEnabled ? 'draft' : 'off'),
   );
   const currentDraftValue = $derived.by(() => {
-    if (activeMainPath && settingsStore.localLlm.draftByModel?.[activeMainPath]) {
-      return settingsStore.localLlm.draftByModel[activeMainPath];
+    const byModel = settingsStore.localLlm.draftByModel;
+    if (activeMainPath && byModel && Object.prototype.hasOwnProperty.call(byModel, activeMainPath)) {
+      return byModel[activeMainPath] || '';
     }
     return settingsStore.localLlm.draftFile || '';
   });
@@ -444,6 +445,7 @@
     if (activeMainPath) {
       const next = { ...(settingsStore.localLlm.draftByModel || {}) };
       if (val.trim()) next[activeMainPath] = val;
+      else if (settingsStore.localLlm.draftFile?.trim()) next[activeMainPath] = '';
       else delete next[activeMainPath];
       settingsStore.localLlm.draftByModel = next;
     } else {
@@ -482,12 +484,14 @@
   });
 
   function clearDraftFile() {
-    if (activeMainPath && settingsStore.localLlm.draftByModel?.[activeMainPath]) {
-      const next = { ...settingsStore.localLlm.draftByModel };
-      delete next[activeMainPath];
+    if (activeMainPath) {
+      const next = { ...(settingsStore.localLlm.draftByModel || {}) };
+      if (settingsStore.localLlm.draftFile?.trim()) next[activeMainPath] = '';
+      else delete next[activeMainPath];
       settingsStore.localLlm.draftByModel = next;
+    } else {
+      settingsStore.localLlm.draftFile = '';
     }
-    settingsStore.localLlm.draftFile = '';
     settingsStore.saveLocalLlm();
   }
 

@@ -101,11 +101,11 @@ export function serializeLocalLlmForDisk(llm: Record<string, any>): Record<strin
   if (byModel && typeof byModel === 'object' && !Array.isArray(byModel)) {
     const clean: Record<string, string> = {};
     for (const [k, v] of Object.entries(byModel)) {
-      if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+      if (typeof k === 'string' && typeof v === 'string' && k.trim()) {
         clean[k] = v;
       }
     }
-    if (Object.keys(clean).length > 0) out.draft_by_model = clean;
+    out.draft_by_model = clean;
   }
   return out;
 }
@@ -140,7 +140,7 @@ export function applyLocalLlmFromDisk<T extends Record<string, any>>(llm: T, ms:
     if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
       const clean: Record<string, string> = {};
       for (const [k, v] of Object.entries(rawMap as Record<string, unknown>)) {
-        if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+        if (typeof k === 'string' && typeof v === 'string' && k.trim()) {
           clean[k] = v;
         }
       }

@@ -77,6 +77,7 @@ pub struct ServerCapabilities {
     pub moe_cache: bool,
     pub gpu_layers_draft: bool,
     pub spec_type: bool,
+    pub draft_p_min: bool,
 }
 
 impl ServerCapabilities {
@@ -94,6 +95,7 @@ impl ServerCapabilities {
             moe_cache: false,
             gpu_layers_draft: true,
             spec_type: true,
+            draft_p_min: true,
         }
     }
 
@@ -111,6 +113,7 @@ impl ServerCapabilities {
             moe_cache: false,
             gpu_layers_draft: false,
             spec_type: false,
+            draft_p_min: false,
         }
     }
 }
@@ -353,6 +356,7 @@ impl LocalServerService {
             moe_cache: Self::help_has_flag(help_text, "--moe-cache-mib"),
             gpu_layers_draft: Self::help_has_flag(help_text, "--gpu-layers-draft") || Self::help_has_flag(help_text, "-ngld"),
             spec_type: Self::help_has_flag(help_text, "--spec-type"),
+            draft_p_min: Self::help_has_flag(help_text, "--draft-p-min"),
         }
     }
     pub fn probe_server_capabilities(exe_path: &Path) -> ServerCapabilities {
@@ -421,6 +425,10 @@ impl LocalServerService {
             String::from_utf8_lossy(&stdout_bytes),
             String::from_utf8_lossy(&stderr_bytes)
         );
+        if combined.trim().is_empty() {
+            AppLogger::warn("Local Server", "Empty output from llama-server --help; using legacy compatibility flags without caching");
+            return ServerCapabilities::minimal_legacy();
+        }
         let caps = Self::parse_help_capabilities(&combined);
         if let Ok(mut guard) = cache.lock() {
             guard.insert(cache_key, caps.clone());
@@ -511,7 +519,7 @@ impl LocalServerService {
             if !is_cpu && caps.gpu_layers_draft && config.draft_gpu_layers >= 0 {
                 args.extend(["--gpu-layers-draft".to_string(), config.draft_gpu_layers.to_string()]);
             }
-            if config.draft_p_min.is_finite() && config.draft_p_min > 0.0 {
+            if caps.draft_p_min && config.draft_p_min.is_finite() && config.draft_p_min > 0.0 {
                 let p_min = config.draft_p_min.clamp(0.01, 1.0);
                 args.extend(["--draft-p-min".to_string(), format!("{:.2}", p_min)]);
             }
@@ -1874,6 +1882,7 @@ usage: llama-server [options]
   --mlock                            force system to keep model in RAM
   -ngld, --gpu-layers-draft N        number of layers to store in VRAM for the draft model
   --spec-type TYPE                   speculative decoding type
+  --draft-p-min P                    minimum token probability for draft acceptance
 ";
         let caps = LocalServerService::parse_help_capabilities(sample);
         assert!(caps.kv_unified);
@@ -1886,6 +1895,7 @@ usage: llama-server [options]
         assert!(caps.mlock);
         assert!(caps.gpu_layers_draft);
         assert!(caps.spec_type);
+        assert!(caps.draft_p_min);
         assert!(!caps.load_mode);
         assert!(!caps.moe_cache);
     }
@@ -1993,5 +2003,17 @@ usage: llama-server [options]
         let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
         assert!(!args.iter().any(|a| a == "--spec-type"));
         assert!(!args.iter().any(|a| a == "ngram-cache"));
+    }
+
+    #[test]
+    fn test_draft_p_min_omitted_when_unsupported() {
+        let mut cfg = LocalServerLaunchConfig::test_config("qwen3.gguf", 99, 8192);
+        cfg.draft_model = "qwen3-mtp.gguf".to_string();
+        cfg.draft_p_min = 0.75;
+        let mut caps = ServerCapabilities::minimal_legacy();
+        caps.draft_p_min = false;
+        let args = LocalServerService::build_llama_server_args_with_caps(&cfg, 48596, &caps);
+        assert!(has_flag_pair(&args, "--model-draft", "qwen3-mtp.gguf"));
+        assert!(!args.iter().any(|a| a == "--draft-p-min"));
     }
 }

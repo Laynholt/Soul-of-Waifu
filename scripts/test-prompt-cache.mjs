@@ -213,7 +213,52 @@ try {
     console.log('PASS: test_legacy_mode_unchanged');
   }
 
-  console.log('ALL PROMPT CACHE TESTS PASSED (4/4)');
+  // Test 5: Time macros in system/author blocks do not bust top prefix across minutes, and budget accounts for tail wrapper
+  {
+    const t1 = buildAssembledPrompt({
+      ...baseInput,
+      loreState: {},
+      cacheFriendlyTail: true,
+      systemPrompt: 'Stay in character. Clock: {{current_time}}.',
+      timeContext: { nowMs: 1766500000000, tzOffsetMin: 0 },
+    });
+    const t2 = buildAssembledPrompt({
+      ...baseInput,
+      loreState: {},
+      cacheFriendlyTail: true,
+      systemPrompt: 'Stay in character. Clock: {{current_time}}.',
+      timeContext: { nowMs: 1766500600000, tzOffsetMin: 0 }, // +10 minutes later
+    });
+    assert.equal(
+      t1.messages[0].content,
+      t2.messages[0].content,
+      'Top system prefix must stay byte-identical even when {{current_time}} changes',
+    );
+    assert.notEqual(
+      textOf(t1.messages.at(-1).content),
+      textOf(t2.messages.at(-1).content),
+      'Current time must still be delivered in the volatile tail block',
+    );
+    const legacyBudget = buildAssembledPrompt({
+      ...baseInput,
+      loreState: {},
+      cacheFriendlyTail: false,
+      contextSize: 8192,
+    });
+    const tailBudget = buildAssembledPrompt({
+      ...baseInput,
+      loreState: {},
+      cacheFriendlyTail: true,
+      contextSize: 8192,
+    });
+    assert.ok(
+      tailBudget.breakdown.total_fitted > legacyBudget.breakdown.total_fitted,
+      'Tail mode breakdown.total_fitted must account for [SCENE CONTEXT] wrapper and split lore header overhead',
+    );
+    console.log('PASS: test_time_macro_prefix_stability_and_budget_accounting');
+  }
+
+  console.log('ALL PROMPT CACHE TESTS PASSED (5/5)');
 } finally {
   await vite.close();
 }

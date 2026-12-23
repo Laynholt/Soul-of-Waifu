@@ -1119,19 +1119,34 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   });
   const memoryText = [...memoryBlocks.map((block) => block.content), ...additionalContext].join('\n\n');
 
-  const renderedSys = template ? applyMacros(guide('system') + template, input.characterName, input.userName, input.userDescription, fullExtras) : '';
-  const renderedChar = charBlock ? applyMacros(charBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
+  const VOLATILE_TIME_MACRO_RE =
+    /\{\{\s*(?:current_time|current_date|current_weekday|current_timezone|last_user_message_date|last_date_user_message|last_char_message_date|last_assistant_message_date|last_date_assistant_message|hours_since_user_message|time_from_user_message|hours_since_char_message|time_from_assistant_message|hours_between_user_messages|hours_between_char_messages|days_since_user_message)\s*\}\}/gi;
+  let sawTopTimeMacro = false;
+  const renderStableBlock = (rawText: string): string => {
+    if (!rawText) return '';
+    if (input.cacheFriendlyTail && VOLATILE_TIME_MACRO_RE.test(rawText)) {
+      VOLATILE_TIME_MACRO_RE.lastIndex = 0;
+      sawTopTimeMacro = true;
+      const stabilized = rawText.replace(VOLATILE_TIME_MACRO_RE, '[see current turn time]');
+      return applyMacros(stabilized, input.characterName, input.userName, input.userDescription, fullExtras);
+    }
+    VOLATILE_TIME_MACRO_RE.lastIndex = 0;
+    return applyMacros(rawText, input.characterName, input.userName, input.userDescription, fullExtras);
+  };
+
+  const renderedSys = template ? renderStableBlock(guide('system') + template) : '';
+  const renderedChar = charBlock ? renderStableBlock(charBlock) : '';
   const scenarioAlreadyPresent = !!scenarioTextForBlock && (
     input.characterInformation.toLowerCase().includes(scenarioTextForBlock.toLowerCase()) ||
     renderedSys.toLowerCase().includes(scenarioTextForBlock.toLowerCase()) ||
     renderedChar.toLowerCase().includes(scenarioTextForBlock.toLowerCase())
   );
   const renderedScenario = scenarioBlock && !scenarioAlreadyPresent
-    ? applyMacros(scenarioBlock, input.characterName, input.userName, input.userDescription, fullExtras)
+    ? renderStableBlock(scenarioBlock)
     : '';
-  const renderedSumm = summaryBlock ? applyMacros(summaryBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
-  const renderedPers = personaBlock ? applyMacros(personaBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
-  const renderedAuth = authorBlock ? applyMacros(authorBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
+  const renderedSumm = summaryBlock ? renderStableBlock(summaryBlock) : '';
+  const renderedPers = personaBlock ? renderStableBlock(personaBlock) : '';
+  const renderedAuth = authorBlock ? renderStableBlock(authorBlock) : '';
   const renderedState = stateBlock.trim() ? applyMacros(stateBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const source = input.systemTemplateOverride !== undefined ? 'examples' :
     resolvedPreset?.styleSource ?? (isBuiltinPresetName(selectedId) ? 'auto' : 'examples');
@@ -1142,7 +1157,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     truncateTextToTokens(sample.trim(), 256, counter) :
     source === 'custom' || source === 'greeting' ? '' : (input.exampleMessages || '').trim();
   const exampleBlock = rawExamples ? `[EXAMPLE DIALOGUE]\n${guide('examples')}${rawExamples}` : '';
-  const renderedExamples = exampleBlock ? applyMacros(exampleBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
+  const renderedExamples = exampleBlock ? renderStableBlock(exampleBlock) : '';
 
   bd.system_prompt = counter(renderedSys);
   bd.character_info = counter(renderedChar);
@@ -1409,6 +1424,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     mergedSystem = systemBlocksFinal.map(b => b.content).join('\n\n');
     systemTokens = counter(mergedSystem) + schemaTokens;
   }
+  let effectiveFinalTokens = finalTokens;
   if (input.cacheFriendlyTail) {
     const stableParts: string[] = [];
     const volatileParts: string[] = [];
@@ -1423,13 +1439,25 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
         stableParts.push(block.content);
       }
     }
+    if (sawTopTimeMacro) {
+      const timeSummary = applyMacros(
+        '[CURRENT TIME]\nDate: {{current_date}} {{current_time}} ({{current_weekday}}, {{current_timezone}})',
+        input.characterName,
+        input.userName,
+        input.userDescription,
+        fullExtras,
+      );
+      volatileParts.unshift(timeSummary);
+    }
     mergedSystem = stableParts.join('\n\n');
+    systemTokens = (mergedSystem ? counter(mergedSystem) : 0) + schemaTokens;
     const volatileTail = volatileParts.join('\n\n');
     if (volatileTail) {
       const volatileInjection = `[SCENE CONTEXT — CURRENT TURN]\n${volatileTail}\n[/SCENE CONTEXT]`;
       const lastTurn = turns.at(-1);
       if (lastTurn && lastTurn.role === 'user') {
         lastTurn.content = mergeUserContent(volatileInjection, lastTurn.content, '');
+        effectiveFinalTokens = finalTokens + counter(volatileInjection) + 2;
       }
     }
   }
@@ -1443,8 +1471,8 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
   bd.history_kept = plan.kept.length;
-  bd.total_fitted = systemTokens + historyTokens + finalTokens + bd.images + bd.reserve;
-  bd.content_fitted = systemTokens + historyTokens + finalTokens + bd.images;
+  bd.total_fitted = systemTokens + historyTokens + effectiveFinalTokens + bd.images + bd.reserve;
+  bd.content_fitted = systemTokens + historyTokens + effectiveFinalTokens + bd.images;
   bd.free = unlimited ? 0 : Math.max(0, maxContext - bd.total_fitted);
   if (!unlimited && bd.total_fitted > maxContext) bd.overflow_risk = 'over';
 

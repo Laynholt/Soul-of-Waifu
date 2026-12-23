@@ -41,9 +41,10 @@ try {
       let body = '';
       req.on('data', (chunk) => { body += chunk; });
       req.on('end', () => {
+        const reqMode = mode;
         setTimeout(() => {
           active--;
-          if (mode === 'error') {
+          if (reqMode === 'error') {
             res.writeHead(503, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: 'busy' }));
             return;
@@ -52,7 +53,7 @@ try {
           const content = String(parsed.content || '');
           // Model A counts words * 3; Model B counts words * 5 to prove cache invalidation
           const words = content.trim().split(/\s+/).filter(Boolean).length;
-          const mult = mode === 'modelA' ? 3 : 5;
+          const mult = reqMode === 'modelA' ? 3 : 5;
           const tokens = Array.from({ length: words * mult }, (_, i) => i + 1);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ tokens }));
@@ -99,7 +100,23 @@ try {
   assert.ok(maxConcurrent <= 4, `Batch concurrency must be <= 4, got ${maxConcurrent}`);
   console.log('PASS: test_batch_bounded_concurrency');
 
-  // 4. Transparent fallback when /tokenize returns 503 (no crash, stops hammering server)
+  // 4. In-flight request from Model A must NOT poison Model B cache after model switch
+  {
+    clearTokenCache();
+    mode = 'modelA';
+    setLocalTokenizerEndpoint(baseUrl, 'models/a.gguf');
+    const inflightA = countTokens('race condition test text');
+    // Wait briefly so the request hits the server under modelA, then switch while response is in flight
+    await new Promise((r) => setTimeout(r, 5));
+    mode = 'modelB';
+    setLocalTokenizerEndpoint(baseUrl, 'models/b.gguf');
+    await inflightA;
+    const countB = await countTokens('race condition test text');
+    assert.equal(countB, 20, `Model B must get its own count (20), not stale Model A count (${countB})`);
+    console.log('PASS: test_inflight_request_does_not_poison_new_model_cache');
+  }
+
+  // 5. Transparent fallback when /tokenize returns 503 (no crash, stops hammering server)
   clearTokenCache();
   mode = 'error';
   requestCount = 0;

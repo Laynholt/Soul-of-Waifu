@@ -254,8 +254,13 @@ function summarizeReport(turns, vramMiB) {
 }
 
 function fmtDelta(before, after, lowerIsBetter = false) {
-  if (before === null || after === null || before === undefined || after === undefined || before === 0) {
+  if (before === null || after === null || before === undefined || after === undefined) {
     return 'n/a';
+  }
+  if (before === 0) {
+    if (after === 0) return '0.0% (~)';
+    const marker = lowerIsBetter ? (after < 0 ? 'better' : 'worse') : (after > 0 ? 'better' : 'worse');
+    return `${after > 0 ? '+∞' : '-∞'} (${marker})`;
   }
   const pct = ((after - before) / Math.abs(before)) * 100;
   const sign = pct > 0 ? '+' : '';
@@ -367,8 +372,7 @@ async function main() {
         ? [
             { role: 'system', content: staticSystem },
             ...history,
-            { role: 'system', content: volatileBlock },
-            { role: 'user', content: userMsg },
+            { role: 'user', content: `${volatileBlock}\n[/SCENE CONTEXT]\n\n${userMsg}` },
           ]
         : [
             { role: 'system', content: `${staticSystem}\n\n${volatileBlock}` },
